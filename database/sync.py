@@ -300,8 +300,9 @@ def merge_database(source: Database, target: Database, since: Optional[datetime]
 
         # 4) Listák (megnézett, kedvenc, megnézendő …)
         entries = UserMovieEntry.__table__
-        target_entries = set(dst.execute(select(entries.c.user_id, entries.c.movie_id, entries.c.list_type)
-                                         .where(entries.c.user_id.in_(target_user_ids))).tuples())
+        target_entries = set(tuple(r) for r in dst.execute(select(entries.c.user_id, entries.c.movie_id, entries.c.list_type)
+                                         .where(entries.c.user_id.in_(target_user_ids))))
+
         new_entries = []
         for row in _rows(src, entries, drop=("id",)):
             if row["user_id"] not in user_map:
@@ -318,8 +319,9 @@ def merge_database(source: Database, target: Database, since: Optional[datetime]
 
         # 5) Műfaj-preferenciák (csak a hiányzók)
         prefs = GenrePreference.__table__
-        target_prefs = set(dst.execute(select(prefs.c.user_id, prefs.c.genre_id)
-                                       .where(prefs.c.user_id.in_(target_user_ids))).tuples())
+        target_prefs = set(tuple(r) for r in dst.execute(select(prefs.c.user_id, prefs.c.genre_id)
+                                       .where(prefs.c.user_id.in_(target_user_ids))))
+
         new_prefs = []
         for row in _rows(src, prefs):
             if row["user_id"] not in user_map:
@@ -332,8 +334,9 @@ def merge_database(source: Database, target: Database, since: Optional[datetime]
 
         # 6) Ajánlási napló
         logs = RecommendationLog.__table__
-        target_logs = set(dst.execute(select(logs.c.user_id, logs.c.movie_id, logs.c.created_at)
-                                      .where(logs.c.user_id.in_(target_user_ids))).tuples())
+        target_logs = set(tuple(r) for r in dst.execute(select(logs.c.user_id, logs.c.movie_id, logs.c.created_at)
+                                      .where(logs.c.user_id.in_(target_user_ids))))
+
         new_logs = []
         for row in _rows(src, logs, drop=("id",)):
             if row["user_id"] not in user_map:
