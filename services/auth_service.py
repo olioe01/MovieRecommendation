@@ -1,7 +1,9 @@
 """Webes bejelentkezés: felhasználónév/e-mail + jelszó, kétlépcsős azonosítás e-mailben küldött kóddal.
 
 * Jelszó: scrypt hash (sóval), soha nem tárolódik olvashatóan.
-* Második lépés: 6 jegyű, 10 percig érvényes, legfeljebb 5 próbálkozásos kód e-mailben.
+* Második lépés (csak ha ``LOGIN_EMAIL_CODE=1``): 6 jegyű, 10 percig érvényes, legfeljebb 5
+  próbálkozásos kód e-mailben. Alapból a belépés csak jelszóval történik; a regisztráció és az
+  elfelejtett jelszó továbbra is e-mailes kóddal megy.
 * Munkamenet: véletlen token (sütiben), az adatbázisban csak a SHA-256 hash-e.
 * Védelem: 10 hibás jelszó után 15 perc zárolás; kódküldés legfeljebb 30 mp-enként.
 * Meglévő profil átvétele: a ``PROFILE_CLAIMS`` („profilnév:email,…”) megadott e-mail-címmel
@@ -28,6 +30,13 @@ from database.models import Account, AuthCode, AuthSession, User, utcnow
 logger = logging.getLogger(__name__)
 
 CODE_TTL = timedelta(minutes=10)
+
+
+def two_factor_enabled() -> bool:
+    """Belépéskor e-mailes kód is kell-e (``LOGIN_EMAIL_CODE=1``). Alapból kikapcsolva."""
+    return os.getenv("LOGIN_EMAIL_CODE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 CODE_MAX_ATTEMPTS = 5
 CODE_RESEND_SECONDS = 30
 CODES_PER_HOUR = 10
@@ -251,8 +260,8 @@ class AuthService:
         return info, self._new_session(info.id)
 
     # --- Belépés ---------------------------------------------------------------------
-    def start_login(self, identifier: str, password: str) -> str:
-        """Ellenőrzi a jelszót, és elküldi a kódot. Visszaadja a fiók e-mail-címét."""
+    def _check_password(self, identifier: str, password: str) -> str:
+        """Ellenőrzi a jelszót (zárolással). Visszaadja a fiók e-mail-címét."""
         with self.db.session() as session:
             account = self._find_account(session, identifier)
             if account is None:
@@ -274,6 +283,19 @@ class AuthService:
             email = account.email
         if not ok:
             raise AuthError("Hibás felhasználónév/e-mail vagy jelszó.")
+        return email
+
+    def login(self, identifier: str, password: str) -> tuple[AccountInfo, str]:
+        """Egylépcsős belépés: csak jelszó (ha a kétlépcsős azonosítás ki van kapcsolva)."""
+        email = self._check_password(identifier, password)
+        with self.db.session() as session:
+            account = session.scalar(select(Account).where(Account.email == email))
+            info = self._info(account)
+        return info, self._new_session(info.id)
+
+    def start_login(self, identifier: str, password: str) -> str:
+        """Ellenőrzi a jelszót, és elküldi a kódot. Visszaadja a fiók e-mail-címét."""
+        email = self._check_password(identifier, password)
         self._send_code(email, "login", reuse=True)
         return email
 

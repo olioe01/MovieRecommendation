@@ -13,7 +13,7 @@ from typing import Optional
 import streamlit as st
 import streamlit.components.v1 as components
 
-from services.auth_service import SESSION_TTL, AccountInfo, AuthError, mask_email
+from services.auth_service import SESSION_TTL, AccountInfo, AuthError, mask_email, two_factor_enabled
 
 COOKIE = "fj_session"
 
@@ -143,8 +143,18 @@ def render_login(container) -> None:
             with st.form("login", border=False):
                 ident = st.text_input("Felhasználónév vagy e-mail")
                 password = st.text_input("Jelszó", type="password")
-                if st.form_submit_button("Tovább", type="primary"):
-                    _start(lambda: container.auth.start_login(ident, password), "login")
+                if two_factor_enabled():
+                    if st.form_submit_button("Tovább", type="primary"):
+                        _start(lambda: container.auth.start_login(ident, password), "login")
+                else:
+                    remember = st.checkbox("Maradjak bejelentkezve ezen az eszközön (30 nap)", value=True)
+                    if st.form_submit_button("Bejelentkezés", type="primary"):
+                        try:
+                            account, token = container.auth.login(ident, password)
+                        except AuthError as exc:
+                            st.error(str(exc))
+                        else:
+                            _logged_in(account, token, remember)
         with tab_register:
             with st.form("register", border=False):
                 username = st.text_input("Felhasználónév (ez lesz a profilod neve)")

@@ -144,3 +144,14 @@ def test_failed_email_does_not_block_retry(container):
         service.start_registration("Eva", "eva@example.com", "jelszo123")
     service.start_registration("Eva", "eva@example.com", "jelszo123")
     assert len(calls) == 2
+
+
+def test_password_only_login(auth):
+    auth.start_registration("Feri", "feri@example.com", "jelszo123")
+    account, _ = auth.complete_registration("feri@example.com", auth.outbox.last_code())
+    sent = len(auth.outbox.mails)
+    with pytest.raises(AuthError, match="Hibás"):
+        auth.login("feri", "rossz-jelszo")
+    account2, token = auth.login("FERI@example.com", "jelszo123")
+    assert account2.id == account.id and auth.session_account(token) == account
+    assert len(auth.outbox.mails) == sent   # nem megy ki kód

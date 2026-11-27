@@ -158,8 +158,8 @@ szöveges/hangulati kérésnél egyszer letöltődik.
 A program weboldalként is fut (ingyenesen a Streamlit Community Cloudon, vagy Dockerrel bárhol), bejelentkezéssel:
 
 * **Regisztráció:** felhasználónév + e-mail + jelszó; az e-mail-címet egy kóddal kell megerősíteni.
-* **Belépés kétlépcsős:** jelszó, majd az e-mailben kapott 6 jegyű kód (10 percig érvényes).
-  „Maradjak bejelentkezve” esetén az eszköz 30 napig megjegyzi.
+* **Belépés:** felhasználónév/e-mail + jelszó. „Maradjak bejelentkezve” esetén az eszköz 30 napig
+  megjegyzi. Kétlépcsős belépés (jelszó + e-mailes kód) a `LOGIN_EMAIL_CODE=1` változóval kapcsolható be.
 * **Elfelejtett jelszó:** új jelszó e-mailes kóddal (minden eszközről kijelentkeztet).
 * Mindenki csak a saját profilját kezelheti; a közös filmnézésnél egymás ízlését látjátok.
 * Ugyanazt a közös adatbázist használja, mint a telepített program.
