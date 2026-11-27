@@ -145,5 +145,5 @@ foreach ($lnkPath in $targets) {
 Write-Ok 'Asztali és Start menü ikon: „Filmajánló”.'
 
 Write-Host "`nKész! A program most elindul, és megnyílik a böngészőben (http://localhost:8501)." -ForegroundColor Green
-Write-Host 'Később az asztali „Filmajánló” ikonnal indíthatod. Frissítés: futtasd újra ugyanezt a parancsot.'
+Write-Host 'Később az asztali „Filmajánló” ikonnal indíthatod. Indításkor magától frissül.'
 Start-Process $launcher -WorkingDirectory $AppDir
