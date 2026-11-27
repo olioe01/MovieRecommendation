@@ -101,6 +101,10 @@ python cli.py copy-db --target "postgresql://..."   # teljes másolás üres ada
 
 ## Közös adatbázis több géphez (automatikus szinkron)
 
+**Beépítve:** a `defaults.env` fájl tartalmazza a közös adatbázis címét és a TMDB-kulcsot, így
+minden telepítés automatikusan ehhez kapcsolódik, semmit nem kell beállítani. Ha a saját `.env`
+fájlban megadsz egy értéket, az felülírja a beépítettet.
+
 Alapból minden adat a helyi `data/movies.db` SQLite-fájlba kerül, ezért csak azon a gépen látszik.
 Ha a `.env` fájlban megadsz egy **felhőben futó PostgreSQL-adatbázist**, akkor minden gép (és
 minden ember), amelyen ugyanez a `DATABASE_URL` szerepel, **ugyanazokat a profilokat, értékeléseket,

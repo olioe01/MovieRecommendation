@@ -23,6 +23,23 @@ if load_dotenv is not None:
     load_dotenv(BASE_DIR / ".env", override=False)
 
 
+def _apply_builtin_defaults(path: Path = BASE_DIR / "defaults.env") -> None:
+    """A beépített alapértékek (defaults.env) kitöltik a .env-ben üresen hagyott beállításokat."""
+    if os.getenv("FILMAJANLO_NO_DEFAULTS") or not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key, value = key.strip(), value.strip()
+        if value and not (os.getenv(key) or "").strip():
+            os.environ[key] = value
+
+
+_apply_builtin_defaults()
+
+
 def _env_str(name: str, default: str = "") -> str:
     value = os.getenv(name)
     return value.strip() if value is not None else default
