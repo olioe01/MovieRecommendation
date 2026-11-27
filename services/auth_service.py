@@ -112,12 +112,18 @@ class AuthService:
         column = Account.email if "@" in ident else Account.username
         return session.scalar(select(Account).where(column == ident))
 
-    def _send_code(self, email: str, purpose: str, payload: Optional[dict] = None) -> None:
+    def _send_code(self, email: str, purpose: str, payload: Optional[dict] = None, reuse: bool = False) -> None:
+        """Kódot küld. ``reuse``: ha az előző kód még friss és érvényes, nem küld újat, hanem azt
+        használja tovább (így pl. oldalfrissítés után is vissza lehet jutni a kódbeíráshoz)."""
         now = utcnow()
         with self.db.session() as session:
             last = session.scalar(select(AuthCode).where(AuthCode.email == email, AuthCode.purpose == purpose)
                                   .order_by(AuthCode.created_at.desc()).limit(1))
             if last and (now - last.created_at).total_seconds() < CODE_RESEND_SECONDS:
+                if reuse and not last.used and last.expires_at > now and last.attempts < CODE_MAX_ATTEMPTS:
+                    if payload is not None:
+                        last.payload = payload
+                    return
                 raise AuthError("Várj fél percet, mielőtt új kódot kérsz.")
             recent = session.scalar(select(func.count(AuthCode.id)).where(
                 AuthCode.email == email, AuthCode.created_at > now - timedelta(hours=1))) or 0
@@ -127,8 +133,11 @@ class AuthService:
                                                               AuthCode.used.is_(False))):
                 old.used = True
             code = f"{secrets.randbelow(10 ** 6):06d}"
-            session.add(AuthCode(email=email, purpose=purpose, code_hash=_code_hash(email, purpose, code),
-                                 payload=payload or {}, expires_at=now + CODE_TTL, created_at=now))
+            record = AuthCode(email=email, purpose=purpose, code_hash=_code_hash(email, purpose, code),
+                              payload=payload or {}, expires_at=now + CODE_TTL, created_at=now)
+            session.add(record)
+            session.flush()
+            record_id = record.id
         titles = {"login": "Belépési kód", "register": "Regisztráció megerősítése", "reset": "Jelszó visszaállítása"}
         text = (f"A kódod: {code}\n\nA kód 10 percig érvényes. Ha nem te kérted, hagyd figyelmen kívül ezt "
                 f"a levelet.\n\nFilmajánló")
@@ -136,7 +145,15 @@ class AuthService:
                 f"<p style='font-size:28px;font-weight:700;letter-spacing:6px'>{code}</p>"
                 f"<p>A kód 10 percig érvényes. Ha nem te kérted, hagyd figyelmen kívül ezt a levelet.</p>"
                 f"<p style='color:#888'>Filmajánló</p></div>")
-        self.sender(email, f"Filmajánló – {titles.get(purpose, 'Kód')}: {code}", text, html)
+        try:
+            self.sender(email, f"Filmajánló – {titles.get(purpose, 'Kód')}: {code}", text, html)
+        except Exception:
+            # el nem küldött kód ne blokkolja az újrapróbálást („várj fél percet”)
+            with self.db.session() as session:
+                failed = session.get(AuthCode, record_id)
+                if failed is not None:
+                    session.delete(failed)
+            raise
 
     def _consume_code(self, email: str, purpose: str, code: str) -> dict:
         code = re.sub(r"\D", "", code or "")
@@ -203,7 +220,8 @@ class AuthService:
             if email not in self.claims and session.scalar(
                     select(User.id).where(func.lower(User.name) == username.lower())):
                 raise AuthError("Ez a név már foglalt. Válassz másikat.")
-        self._send_code(email, "register", {"username": username, "password_hash": hash_password(password)})
+        self._send_code(email, "register", {"username": username, "password_hash": hash_password(password)},
+                        reuse=True)
 
     def complete_registration(self, email: str, code: str) -> tuple[AccountInfo, str]:
         email = (email or "").strip().lower()
@@ -256,7 +274,7 @@ class AuthService:
             email = account.email
         if not ok:
             raise AuthError("Hibás felhasználónév/e-mail vagy jelszó.")
-        self._send_code(email, "login")
+        self._send_code(email, "login", reuse=True)
         return email
 
     def complete_login(self, email: str, code: str) -> tuple[AccountInfo, str]:
@@ -275,7 +293,7 @@ class AuthService:
             account = self._find_account(session, identifier)
             email = account.email if account else None
         if email:
-            self._send_code(email, "reset")
+            self._send_code(email, "reset", reuse=True)
         return email
 
     def complete_reset(self, email: str, code: str, new_password: str) -> None:

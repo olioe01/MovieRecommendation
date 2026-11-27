@@ -75,8 +75,11 @@ def test_code_is_single_use_and_limited(auth):
 
 def test_duplicate_names_and_resend_throttle(auth):
     auth.start_registration("Cili", "cili@example.com", "jelszo123")
+    sent = len(auth.outbox.mails)
+    auth.start_registration("Cili", "cili@example.com", "jelszo123")   # újra: a friss kód marad, nincs új levél
+    assert len(auth.outbox.mails) == sent
     with pytest.raises(AuthError, match="fél percet"):
-        auth.start_registration("Cili", "cili@example.com", "jelszo123")
+        auth.resend_code("cili@example.com", "register")
     auth.complete_registration("cili@example.com", auth.outbox.last_code())
     with pytest.raises(AuthError, match="foglalt"):
         auth.start_registration("cili", "masik@example.com", "jelszo123")
@@ -113,3 +116,31 @@ def test_password_reset_logs_out_everywhere(auth):
     assert auth.session_account(token) is None
     _allow_resend(auth)
     assert auth.start_login("eva", "ujjelszo456") == "eva@example.com"
+
+
+def test_login_again_within_cooldown_reuses_code(auth):
+    auth.start_registration("Dani", "dani@example.com", "jelszo123")
+    auth.complete_registration("dani@example.com", auth.outbox.last_code())
+    _allow_resend(auth)
+    auth.start_login("dani", "jelszo123")
+    code = auth.outbox.last_code()
+    sent = len(auth.outbox.mails)
+    email = auth.start_login("dani", "jelszo123")   # pl. oldalfrissítés után: nem hiba, a kód beírható
+    assert len(auth.outbox.mails) == sent
+    account, _ = auth.complete_login(email, code)
+    assert account.username == "dani"
+
+
+def test_failed_email_does_not_block_retry(container):
+    calls = []
+
+    def flaky(to, subject, text, html=None):
+        calls.append(text)
+        if len(calls) == 1:
+            raise RuntimeError("smtp down")
+
+    service = AuthService(container.db, sender=flaky, claims="")
+    with pytest.raises(RuntimeError):
+        service.start_registration("Eva", "eva@example.com", "jelszo123")
+    service.start_registration("Eva", "eva@example.com", "jelszo123")
+    assert len(calls) == 2
