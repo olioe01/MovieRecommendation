@@ -134,7 +134,10 @@ felirat jelzi, hogy működik.
   újra a telepítő parancsot) ezek a változások a következő indításkor maguktól átkerülnek.
 * Internetkapcsolat nélkül a program szintén helyben ment, és a kapcsolat visszatérése után
   automatikusan visszaáll a közös adatbázisra, a közben keletkezett adatokat is átviszi.
-* Fejlesztőknek: kiadáskor a `VERSION` fájlban növeld a verziószámot.
+* **Frissítés automatikus:** az indító ikon minden indításkor megnézi a GitHubot, és ha újabb verzió
+  van, letölti (`update.ps1` / `update.sh`); a beállítások és az adatok megmaradnak.
+* Fejlesztőknek: kiadáskor a `VERSION` fájlban növeld a verziószámot – a többi gép a következő
+  indításkor magától frissül.
 
 ### Másik gépen
 

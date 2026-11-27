@@ -68,6 +68,7 @@ ok "Modell kész."
 cat > "$APP_DIR/filmajanlo.sh" <<'LAUNCH'
 #!/usr/bin/env bash
 cd "$(dirname "$0")"
+[ -x ./update.sh ] && ./update.sh   # automatikus frissítés indításkor
 URL="http://localhost:8501"
 ( sleep 6
   if command -v xdg-open >/dev/null 2>&1; then xdg-open "$URL" >/dev/null 2>&1

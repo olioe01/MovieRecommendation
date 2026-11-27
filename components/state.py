@@ -51,8 +51,8 @@ def render_sync_status() -> None:
             st.toast(f"Helyi adatok átvive: {n.get('users', 0)} új profil, {n.get('ratings', 0)} értékelés, "
                      f"{n.get('user_movie_entries', 0)} listaelem, {n.get('movies', 0)} film.", icon="🔗")
     elif status.mode == "outdated":
-        st.warning(f"Egy másik gépen újabb verzió (v{status.shared_version}) fut. Frissítsd a programot; "
-                   "addig itt helyben mentek a változások, frissítés után maguktól átkerülnek.",
+        st.warning(f"Egy másik gépen újabb verzió (v{status.shared_version}) fut. Zárd be és indítsd újra a "
+                   "programot: induláskor magától frissül, és az itt mentett változások átkerülnek.",
                    icon=":material/system_update:")
     elif status.mode == "offline":
         st.caption(":material/cloud_off: Nincs kapcsolat a közös adatbázissal – helyben mentünk, "
