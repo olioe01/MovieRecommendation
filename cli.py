@@ -61,7 +61,24 @@ def main(argv: list[str] | None = None) -> int:
     p_copy = sub.add_parser("copy-db", help="A jelenlegi adatbázis átmásolása egy (üres) céladatbázisba")
     p_copy.add_argument("--target", required=True, help="Cél adatbázis-URL, pl. a felhős PostgreSQL címe")
     p_copy.add_argument("--source", default=None, help="Forrás-URL (alapértelmezés: a jelenlegi beállítás)")
+    sub.add_parser("seal-config", help="Közös beállítások (DATABASE_URL, TMDB-kulcs) titkosítása jelszóval")
     args = parser.parse_args(argv)
+
+    if args.command == "seal-config":
+        import getpass
+        import os
+
+        from core.secrets_box import SEALED_FILE, SHARED_KEYS, seal
+
+        values = {k: os.getenv(k, "").strip() for k in SHARED_KEYS}
+        values = {k: v for k, v in values.items() if v}
+        if "DATABASE_URL" not in values:
+            print("Előbb add meg a .env-ben a DATABASE_URL-t (és a TMDB-kulcsot).")
+            return 1
+        password = os.getenv("FILMAJANLO_SEAL_PASSWORD") or getpass.getpass("Jelszó: ")
+        seal(values, password)
+        print(f"Kész: {SEALED_FILE.name} ({', '.join(values)}) – ezt töltsd fel a repóba.")
+        return 0
 
     if args.command == "copy-db":
         from config import get_settings, setup_logging

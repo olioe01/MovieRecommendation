@@ -1,0 +1,9 @@
+{
+  "format": "filmajanlo-sealed-v1",
+  "kdf": "scrypt",
+  "n": 32768,
+  "r": 8,
+  "p": 1,
+  "salt": "Rah0H8EWm9Pa4nFMbajpiQ==",
+  "data": "gAAAAABrCaLr8EbrSYnscQNytbK6ZIi3nbVTnzsUzeUn9kRG3OcJKAsG-B2c6EiG-V8i7m86bWYvGKy3N9kx4uGhl6kie3tNVNjkrtJR9DeMKLpqhywS6MG7MHmxWSLPa8OiuOCdRpHDgDREGKx3Paj6-4FqImx1Q-0vyvdxqAoQ8G7KESsdQh1a5XlzzfmrVZOF_d3LfDK6_pe4qja5D025Luv8OMNk7Q7mKuoslux2YANUX4O1VJGzvNqwAd3BO5FjU4uxm3FfrzlSUbA7mOeLzx6_1ou2cFyxM8EPHpJHFW50Rww2X3EtPnrMrgKKM2I-3NMiY95ZPAqo75t3dL3y8_p0m2Z8Z4C50QdyDkbjTm0kTAZd1zr_AYu1Iyx-r8mvMH-NIpgh8HUMTAP6uQULSaCUhJg9nHIpeR_hrArAunXo_1y0nVOby1jbpOF18p4EolnxqY0Yiv3c9RBphjqzyc_ULeFVGp0EYmeJdnxzZ49M0KnkxUxx-Fn1cq7ayajszK0x6C4GYYhRgPs3xo7xDaB_SlORLrSpSb3fz-bXNeNJPvAvlEhbII4UE4KP6w1q9rwDw-ttQcIzXKMp5t_RkLKOIA_c4XbQSbD1JbsQbi2Oj2cOwHnLU0ODqQzdfOvmdSTVr5qeyl3_gyAJAyhDp2AaHEQUCg=="
+}

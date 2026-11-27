@@ -15,6 +15,16 @@ import streamlit as st  # noqa: E402
 
 st.set_page_config(page_title="Filmajánló", page_icon="🎬", layout="wide", initial_sidebar_state="expanded")
 
+from core.secrets_box import needs_unlock  # noqa: E402
+
+if needs_unlock():  # első indítás: egyszeri jelszó a közös beállításokhoz
+    from components.styles import inject_css as _css
+    from components.unlock import render_unlock
+
+    _css()
+    render_unlock()
+    st.stop()
+
 from components.dialogs import render_pending_dialog  # noqa: E402
 from components.state import check_sync, get_container, render_sync_status, show_flashes  # noqa: E402
 from core.version import APP_VERSION  # noqa: E402

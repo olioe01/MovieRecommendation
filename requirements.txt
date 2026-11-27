@@ -14,4 +14,5 @@ python-dotenv>=1.0
 plotly>=5.20
 joblib>=1.3
 psycopg[binary]>=3.1   # közös PostgreSQL-adatbázishoz (opcionális)
+cryptography>=42   # a közös beállítások jelszavas titkosításához
 pytest>=8.0
