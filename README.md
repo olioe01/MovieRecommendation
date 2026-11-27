@@ -1,1 +1,321 @@
-# MovieRecommendation
+# Filmajánló – helyben futó, MI-alapú személyre szabott filmajánló
+
+A program a filmértékeléseidből megtanulja az ízlésedet, és egyre pontosabb ajánlásokat ad.
+Az ajánlás teljes egészében **a saját gépeden** készül: nincs ChatGPT, külső LLM vagy fizetős
+MI-szolgáltatás. Külső hálózatot csak a filmadatok letöltése (TMDB API) és az embeddingmodell
+első letöltése (Hugging Face) használ. GPU nem kell.
+
+## Fő funkciók
+
+| Terület | Mit tud |
+|---|---|
+| Filmadatbázis | TMDB-ből kötegelt, **folytatható** import (több ezer film), duplikációmentes upsert, csak a hiányzó adatlapok letöltése, régi adatok frissítése, rate limit kezelése (429 + `Retry-After`), párhuzamos letöltés |
+| Profilok | Több független profil: értékelések, kedvencek, megnézendők, megnézett filmek, elutasított ajánlások, kedvelt/nem kedvelt műfajok, vélemények, korábbi ajánlások |
+| Értékelés | 1–10-es összpontszám + 12 opcionális szempont (történet, plot twist, romantika, humor, elvontság, pszichológiai mélység, izgalom, érzelmi hatás, karakterfejlődés, atmoszféra, befejezés, eredetiség) + rövid vélemény |
+| Ajánló | Sentence Transformers (`all-MiniLM-L6-v2`) embeddingek, súlyozott pozitív és negatív ízlésprofil, koszinusz-hasonlóság, kNN-alapú várható értékelés, műfaj-/rendező-/színész-/kulcsszó-affinitás, közösségi minőség, visszajelzések, MMR-diverzifikáció |
+| Hangulat | 12 hangulat csúszkákkal + magyar szabadszöveges kérés helyi értelmezése, keverve a tanult ízléssel |
+| Közös filmnézés | 2+ profil, résztvevőnkénti súly, „misery penalty” és vétó a valakinek várhatóan nem tetsző filmekre |
+| Tanítható modell | Random Forest Regressor, amely csak akkor aktiválódik, ha keresztvalidációban mérhetően jobb az alapmodellnél |
+| Statisztikák | Megfigyelt vs. becsült preferenciák, eloszlás, kedvenc műfajok/rendezők/színészek/témák, ajánlások eredményessége, ízlésprofil változása |
+| Adatmozgatás | Profil export/import (JSON), értékelések (CSV), teljes filmkatalógus (JSON/CSV) |
+
+## Telepítés
+
+Python 3.10 vagy újabb kell.
+
+### Windows
+
+1. Kattints duplán a `setup_windows.bat` fájlra. Ez létrehozza a `.venv` környezetet, és telepíti a
+   függőségeket (CPU-s PyTorch-csal).
+2. Nyisd meg a létrejött `.env` fájlt, és írd be a TMDB-kulcsot (lásd lent).
+3. Indítás: `run_windows.bat`. Ha a böngésző nem nyílik meg magától: <http://localhost:8501>.
+
+Kézzel, PowerShellben:
+
+```powershell
+py -3 -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
+copy .env.example .env
+streamlit run app.py
+```
+
+### Linux / macOS
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install torch --index-url https://download.pytorch.org/whl/cpu   # macOS-en elég: pip install torch
+pip install -r requirements.txt
+cp .env.example .env
+streamlit run app.py
+```
+
+### TMDB API-kulcs
+
+Ingyenes regisztráció után a <https://www.themoviedb.org/settings/api> oldalon kapsz kulcsot.
+A `.env` fájlba elég az egyik:
+
+```
+TMDB_API_KEY=...        # v3 API-kulcs
+TMDB_READ_TOKEN=...     # vagy v4 „API Read Access Token”
+```
+
+A kulcs csak környezeti változóból / `.env`-ből olvasódik; a `.env` szerepel a `.gitignore`-ban.
+
+## Első lépések
+
+1. **Profil:** a bal oldali sávban hozz létre egy profilt.
+2. **Filmek importálása:** *Beállítások → Filmadatbázis*. Ajánlott forrás: „Legtöbb szavazatot
+   kapott (ismert) filmek”. 25 oldal kb. 500 film; 100–250 oldal kb. 2000–5000 film. Az import
+   bármikor megszakítható, és onnan folytatódik, ahol abbamaradt. Az embeddingek az import után
+   automatikusan elkészülnek (első alkalommal a ~90 MB-os modell letöltődik).
+3. **Gyors betanítás:** *Filmek értékelése → Gyors betanítás*. Értékelj 10–30 ismert, különböző
+   műfajú filmet; amit nem láttál, hagyd „Nem láttam” állásban.
+4. **Ajánlások:** *Főoldal* és *Neked ajánlott*. Minden kártyán vannak gyorsműveletek: Megnéztem,
+   Értékelem, Érdekel, Nem érdekel, Megnézendő, Hasonló filmek, Kedvenc, Részletek.
+5. **Fejlettebb modell:** legalább 30 értékelés után *Beállítások → MI-modell → Kiértékelés és tanítás*.
+
+### Parancssor (nagy importokhoz)
+
+```bash
+python cli.py import --source most_voted --pages 150   # Ctrl+C: szabályos leállás, később folytatható
+python cli.py import --source top_rated --pages 100
+python cli.py details                                  # hiányzó adatlapok
+python cli.py embeddings                               # hiányzó embeddingek
+python cli.py refresh --days 30 --limit 2000           # régi adatlapok frissítése
+python cli.py evaluate --user Anna                     # reprodukálható kiértékelés (JSON)
+python cli.py train --user Anna
+python cli.py status
+python cli.py copy-db --target "postgresql://..."   # helyi adatok átmásolása közös adatbázisba
+```
+
+## Közös adatbázis több géphez (automatikus szinkron)
+
+Alapból minden adat a helyi `data/movies.db` SQLite-fájlba kerül, ezért csak azon a gépen látszik.
+Ha a `.env` fájlban megadsz egy **felhőben futó PostgreSQL-adatbázist**, akkor minden gép (és
+minden ember), amelyen ugyanez a `DATABASE_URL` szerepel, **ugyanazokat a profilokat, értékeléseket,
+listákat, letöltött filmeket, embeddingeket és betanított modelleket** látja és írja, azonnal.
+Nincs külön szinkronizálás: mindenki ugyanabba az adatbázisba dolgozik.
+
+### Beállítás (egyszer)
+
+1. Hozz létre egy ingyenes PostgreSQL-adatbázist, pl. a **Neon** oldalán (<https://neon.tech>,
+   bankkártya nélkül; régiónak válassz európait, pl. *Frankfurt*). A projekt létrehozása után a
+   *Connection string* mezőből másold ki a címet. Ilyesmi lesz:
+   `postgresql://felhasznalo:jelszo@ep-xxx.eu-central-1.aws.neon.tech/neondb?sslmode=require`
+   (A Supabase vagy bármely más PostgreSQL 13+ is megfelel.)
+2. A mostani helyi adatok átmásolása (csak üres céladatbázisba másol, a helyi fájl változatlan marad):
+   ```bash
+   python cli.py copy-db --target "postgresql://...a te címed..."
+   ```
+3. A `.env` fájlba írd be: `DATABASE_URL=postgresql://...a te címed...`, majd indítsd újra az alkalmazást.
+   A *Beállítások → Rendszer* fülön a „Közös (szinkronizált) adatbázis: true” jelzi, hogy működik.
+
+### Másik gépen
+
+Telepítsd a programot (lásd fent), és a `.env` fájlba írd be **ugyanazt** a `DATABASE_URL`-t
+(és ha új filmeket is szeretnél letölteni, a TMDB-kulcsot). Import és embedding-generálás nem kell:
+minden adat már a közös adatbázisban van. Az embeddingmodell az első szöveges/hangulati kérésnél
+egyszer letöltődik.
+
+### Fontos tudnivalók
+
+* A `DATABASE_URL` **jelszót tartalmaz**: aki ismeri, minden adatot olvashat és módosíthat. Csak
+  olyanokkal oszd meg, akikkel közösen szeretnéd használni, és ne töltsd fel nyilvános helyre.
+* A profilokhoz nincs jelszó: aki ugyanazt az adatbázist használja, bármelyik profilt kiválaszthatja.
+* Internetkapcsolat kell a használathoz; az ajánlás számítása továbbra is a saját gépen történik.
+* Nagyobb késleltetésű kapcsolatnál az oldalak kicsit lassabban töltődnek be, mint helyi fájllal.
+
+## Hogyan működik az ajánlás?
+
+### 1. Embeddingek
+
+Minden filmhez egy szöveg készül: angol cím, műfajok, TMDB-kulcsszavak és az angol leírás. Az
+`all-MiniLM-L6-v2` angol nyelvű modell, ezért angol szöveget kap; magyar leírás csak akkor kerül
+bele, ha nincs angol. A 384 dimenziós, normalizált vektor `float32` formában az SQLite-ba kerül
+(`movies.embedding`) a szöveg SHA-256 hash-ével együtt. Újraszámolás csak akkor történik, ha a
+szöveg megváltozik (adatfrissítés), vagy másik modellre váltasz. A memóriában a katalógus egyetlen
+`n × 384` mátrix, amelyet a rendszer automatikusan újratölt, ha új embedding érkezik. A rövid
+lekérdezések (hangulatok, szöveges kérések) vektorai LRU-gyorsítótárba kerülnek.
+
+### 2. Ízlésprofil (`ai/preference_model.py`)
+
+Minden értékelés vagy listamódosítás után a profil automatikusan újraépül:
+
+* **Pozitív profil:** a ≥ 7-re értékelt filmek embeddingjeinek súlyozott átlaga, súly: `pontszám − 6`.
+  Kedvenc film: +1,5. „Érdekel” / „Megnézendő”: gyenge pozitív jel.
+* **Negatív profil:** a ≤ 4-re értékelt filmekből, súly: `5 − pontszám`. A **„Nem érdekel”** csak
+  0,35-ös súllyal kerül ide. Ez szándékosan jóval gyengébb egy rossz értékelésnél (egy 1-es pontszám
+  súlya 4). A film nem kerül vissza az ajánlásokba.
+* **Frissesség:** a régebbi értékelések súlya fokozatosan feleződik (legfeljebb a felére). A
+  referenciaidő a legutolsó értékelés ideje, így a kiértékelés reprodukálható.
+* **Affinitások:** műfajonként, rendezőnként, színészenként és kulcsszavanként az átlagodhoz képesti
+  eltérés, **zsugorítással** (`Σ(pontszám − átlag) / (n + k)`), így egyetlen film nem okoz szélsőséges
+  becslést.
+* **Szempont-preferencia:** a részletes értékelésekből becsült fontosság (−1…+1). A rendszer
+  elsősorban a jól értékelt filmeknél figyeli, mely szempontokra adtál magas pontot.
+
+### 3. Rangsorolás (`ai/recommender.py`)
+
+Minden még nem látott, nem elutasított filmre:
+
+| Komponens | Forrás |
+|---|---|
+| szemantikai | `cos(film, pozitív profil) − 0,6 · cos(film, negatív profil)` (z-normalizálva) |
+| várható értékelés | kNN: a 20 leghasonlóbb értékelt film `max(sim,0)²`-tel súlyozott, átlagra zsugorított pontszáma + műfaj-/rendezőkorrekció. Ha aktív a Random Forest, annak becslése |
+| műfaj, rendező, színész, kulcsszó | zsugorított affinitások |
+| szempont | a szempont-preferenciák és a film szempont-illeszkedése |
+| közösségi | Bayes-i súlyozott TMDB-értékelés (IMDb-formula) + népszerűség |
+| kifejezett műfajok | kedvelt (+) / nem kedvelt (−) műfajok |
+| visszajelzés | a sokszor mutatott, de válasz nélkül hagyott filmek enyhe büntetése; az „Érdekel” enyhe bónusza |
+
+A személyes és az általános (közösségi) rész aránya az adatmennyiségtől függ:
+`bizalom = n / (n + 8)`. Kevés értékelésnél (**cold start**) a közösségi értékelés, a megadott
+műfajok és a diverzifikáció dominál, később a személyes jelek. A végső listát **MMR** diverzifikálja,
+hogy ne kerüljön egymás mellé sok szinte azonos film.
+
+Az **ajánlási pontszám (0–100)** a z-normalizált összpontszám monoton leképezése. Ez relatív
+rangsorolási érték, **nem valószínűség**. A felület ezt mindenhol jelzi. A „Becsült értékelésed”
+modellbecslés.
+
+**Indoklás:** csak ténylegesen kiszámolt adat kerül bele: a leghasonlóbb, általad magasra értékelt
+filmek (koszinusz-hasonlósággal), az átlagod feletti műfajok tényleges átlaga és darabszáma,
+rendezők és színészek az értékeléseid alapján, közös TMDB-kulcsszavak, közösségi értékelés,
+illetve figyelmeztetés, ha a film egy rosszul értékelt filmedre hasonlít.
+
+### 4. Hangulat és szabad szöveg
+
+Minden hangulathoz (`ai/facets.py`) három jel tartozik:
+1. egy angol horgonymondat embeddingje → **szemantikai becslés**,
+2. TMDB-műfajok és kizáró műfajok → **ellenőrzött adat**,
+3. TMDB-kulcsszó-minták (pl. *twist*, *surreal*) → **ellenőrzött adat**.
+
+A felületen a kék keretes címkéket TMDB-adat támasztja alá. A szaggatott keretes, „(becslés)”
+jelölésű címkék csak a leírás szemantikai hasonlóságán alapulnak, ezeket a rendszer nem mutatja
+tényként.
+
+A magyar szabadszöveges kérést (`ai/query_interpreter.py`) egy helyi, filmes szókincsre épülő
+szótár angol kulcskifejezésekre bővíti. Felismeri a hangulatokat, a műfajokat, a témákat, a
+tagadást („ne legyen horror”, „horror nélkül”), az évtizedet („90-es évekbeli”, „2010 utáni”) és a
+hosszt („rövid”). A kifejezetten tiltott műfajok kizáró szűrők. A bővített szöveget ugyanaz a helyi
+modell vektorizálja. A *Aktuális igény ↔ tanult ízlés* csúszka keveri a kettőt. Az oldal
+megmutatja, hogyan értelmezte a kérést.
+
+> **A történet összetettségéről** a TMDB nem ad megbízható adatot. Az „összetett történet”
+> igényt a rendszer csak szemantikai hasonlósággal és kapcsolódó TMDB-kulcsszavakkal
+> (pl. *nonlinear timeline*) közelíti, és nem állítja tényként.
+
+### 5. Közös filmnézés (`ai/group_recommender.py`)
+
+Minden résztvevőre külön kiszámolja a rangsort és a várható értékelést. A közös pontszám:
+
+```
+súlyozott átlagos elégedettség
+ − szigorúság · 1,5 · Σ súly · max(0, 6,5 − várható értékelés)² / 4     (misery penalty)
+ + szigorúság · 0,4 · legkisebb elégedettség
+```
+
+0,5-ös szigorúság felett vétó érvényes: kiesik az a film, amely bárkinél 4,5 alatti várható
+értékelést kap. A résztvevők súlya csúszkával állítható („kinek az ízlése számítson jobban ma este”).
+
+### 6. Tanítható modell és kiértékelés (`ai/rating_model.py`, `ai/evaluation.py`)
+
+* Jellemzők: hasonlóság a pozitív és negatív profilhoz, kNN-becslés és -hasonlóság, affinitások,
+  szempontbónusz, közösségi adatok, év, játékidő, az alapmodell becslése.
+* **Adatszivárgás nélkül:** 5-szörös keresztvalidáció, rögzített véletlenmaggal (`RANDOM_SEED`).
+  Minden körben az ízlésprofil és minden jellemző **csak a tanítórészből** készül. A tesztfilmekhez
+  tartozó egyéb jelzéseket (kedvenc, érdekel, megnézendő …) is eltávolítja. A Random Forest
+  tanítósorainak jellemzői *out-of-fold* módon készülnek, vagyis egyik film sem látja a saját
+  célértékét.
+* Összehasonlított modellek: naiv átlag, alapmodell, Random Forest, RF + alapmodell keveréke
+  (RMSE, MAE, Spearman-ρ).
+* A fejlettebb modell **csak akkor aktiválódik**, ha az RMSE legalább `ML_IMPROVEMENT_THRESHOLD`
+  (alapból 2%) arányban jobb az alapmodellnél. Egyébként marad az alapmodell. A modellek a
+  `data/models/` mappába kerülnek, a metrikák pedig a `trained_models` táblába.
+
+## Architektúra
+
+```text
+MovieRecommender/
+├── app.py                    # Streamlit belépési pont, navigáció, profilválasztó
+├── cli.py                    # parancssori kötegelt műveletek
+├── config.py                 # beállítások környezeti változókból, naplózás
+├── core/
+│   ├── constants.py          # listatípusok, értékelési szempontok, műfaj-ID-k
+│   └── container.py          # függőségek összekötése (DI)
+├── database/
+│   ├── models.py             # SQLAlchemy ORM-modellek
+│   ├── connection.py         # engine, tranzakciós session
+│   ├── migrations.py         # verziózott sémamigrációk (schema_version tábla)
+│   ├── transfer.py           # teljes adatbázis átmásolása (pl. SQLite → PostgreSQL)
+│   └── repositories.py       # Repository réteg
+├── services/                 # Service réteg
+│   ├── tmdb_service.py       # TMDB-kliens: rate limit, retry, normalizálás
+│   ├── import_service.py     # kötegelt, folytatható import
+│   ├── movie_service.py      # keresés, cold start válogatás
+│   ├── user_service.py       # profilok, listák, műfajok
+│   ├── rating_service.py     # értékelések
+│   ├── recommendation_service.py  # MI-modulok összefogása, gyorsítótárak
+│   ├── stats_service.py      # statisztikák
+│   └── export_service.py     # CSV/JSON import-export
+├── ai/                       # MI-modulok (UI- és adatbázis-függetlenek)
+│   ├── embeddings.py         # Sentence Transformers, embedding-cache
+│   ├── catalog.py            # vektorizált, memóriabeli katalógus
+│   ├── facets.py             # hangulatok és szempontok jellemzői
+│   ├── preference_model.py   # ízlésprofil + jellemzőszámítás
+│   ├── query_interpreter.py  # magyar szabad szöveg értelmezése
+│   ├── recommender.py        # rangsorolás, indoklás, hasonló filmek
+│   ├── group_recommender.py  # közös ajánlás
+│   ├── rating_model.py       # Random Forest modell
+│   └── evaluation.py         # reprodukálható kiértékelés
+├── components/               # újrahasznosítható UI-elemek (kártyák, dialógusok, diagramok, CSS)
+├── pages/                    # a 11 menüpont oldalai
+├── tests/                    # automatikus tesztek (hálózat és letöltött modell nélkül)
+├── data/                     # SQLite-adatbázis, modellek, naplók (futáskor jön létre)
+├── .streamlit/config.toml    # sötét téma
+├── .env.example
+└── requirements.txt
+```
+
+Az `ai/` modulok nem függenek a Streamlittől. Az adatbázist csak a `Catalog.load` és az
+`EmbeddingService` éri el (a repositorykon keresztül), így a modellek önállóan tesztelhetők és
+cserélhetők.
+
+**Adatbázis-migráció:** új sémaváltozásnál a `database/migrations.py` `MIGRATIONS` listáját kell
+bővíteni (pl. `_add_column_if_missing`). Az alkalmazás indításkor lefuttatja a még hiányzó lépéseket.
+
+**Naplózás:** konzolra és a `data/logs/app.log` forgó fájlba.
+
+## Tesztek
+
+```bash
+python -m pytest
+```
+
+PostgreSQL-en is futtatható (minden teszt előtt kiüríti a megadott adatbázist!):
+`TEST_DATABASE_URL=postgresql://... python -m pytest`
+
+A tesztek hamis TMDB-klienssel és determinisztikus hash-encoderrel futnak, így nem kell hozzájuk
+hálózat, API-kulcs vagy letöltött modell. Lefedik:
+
+* a migrációkat;
+* az importot: duplikációmentesség, felesleges API-hívások elkerülése, folytatás hiba és
+  megszakítás után, embedding-érvénytelenítés szövegváltozáskor;
+* a TMDB-klienst: 429 és újrapróbálkozás, hibakezelés, rate limiter;
+* az ajánlót: az ízlés követése, a látott filmek kizárása, a „Nem érdekel” és a rossz értékelés
+  eltérő súlya, cold start, hangulat és szöveg, tiltott műfaj, hasonló filmek;
+* a közös ajánlást: misery penalty, résztvevői súlyok;
+* a kiértékelést: reprodukálhatóság, szivárgásmentes részhalmaz, aktiválási feltétel;
+* az exportot és az importot oda-vissza, az adatbázis-másolást, valamint a statisztikákat.
+
+## Ismert korlátok
+
+* Az `all-MiniLM-L6-v2` angol modell. A magyar kéréseket szótáras bővítés teszi érthetővé, ami a
+  szótárban nem szereplő ritka kifejezéseknél gyengébb. `EMBEDDING_MODEL=paraphrase-multilingual-MiniLM-L12-v2`
+  beállítással többnyelvű modellre lehet váltani. Ekkor a meglévő embeddingek újragenerálásra
+  várnak (*Beállítások → Embeddingek*).
+* A „spoilermentes leírás” a TMDB-összefoglaló első mondatai. A TMDB-összefoglalók általában
+  spoilermentesek, de ezt a rendszer nem tudja garantálni.
+* A hangulati címkék egy része szemantikai becslés. Ezeket a felület külön jelöli.

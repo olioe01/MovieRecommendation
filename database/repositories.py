@@ -1,0 +1,511 @@
+"""Repository réteg: minden közvetlen adatbázis-művelet itt történik.
+
+A repositoryk egy már megnyitott ``Session``-t kapnak; a tranzakciók
+határait a service réteg (``Database.session()``) kezeli.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Iterable, Optional, Sequence
+
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.orm import Session
+
+from database.models import (
+    Genre,
+    GenrePreference,
+    ImportJob,
+    Keyword,
+    Movie,
+    MovieCredit,
+    Person,
+    Rating,
+    RecommendationLog,
+    TrainedModel,
+    User,
+    UserMovieEntry,
+    movie_genres,
+    movie_keywords,
+    utcnow,
+)
+
+STUB_FIELDS = (
+    "title", "original_title", "release_date", "release_year", "overview",
+    "vote_average", "vote_count", "popularity", "poster_path", "backdrop_path",
+    "original_language", "adult",
+)
+DETAIL_FIELDS = STUB_FIELDS + ("title_en", "overview_en", "tagline", "runtime", "imdb_id")
+
+
+class GenreRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def upsert(self, genre_id: int, name_hu: str | None = None, name_en: str | None = None) -> Genre:
+        genre = self.session.get(Genre, genre_id)
+        if genre is None:
+            genre = Genre(id=genre_id)
+            self.session.add(genre)
+        if name_hu:
+            genre.name_hu = name_hu
+        if name_en:
+            genre.name_en = name_en
+        return genre
+
+    def all(self) -> list[Genre]:
+        return list(self.session.scalars(select(Genre).order_by(Genre.name_hu)))
+
+    def count(self) -> int:
+        return self.session.scalar(select(func.count(Genre.id))) or 0
+
+    def by_ids(self, ids: Iterable[int]) -> list[Genre]:
+        ids = list(ids)
+        if not ids:
+            return []
+        return list(self.session.scalars(select(Genre).where(Genre.id.in_(ids))))
+
+
+class MovieRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    # --- Olvasás ----------------------------------------------------------
+    def get(self, movie_id: int) -> Optional[Movie]:
+        return self.session.get(Movie, movie_id)
+
+    def get_many(self, movie_ids: Sequence[int]) -> list[Movie]:
+        """A megadott sorrendben adja vissza a filmeket (a hiányzókat kihagyja)."""
+        if not movie_ids:
+            return []
+        found = {m.id: m for m in self.session.scalars(select(Movie).where(Movie.id.in_(list(movie_ids))))}
+        return [found[i] for i in movie_ids if i in found]
+
+    def existing_ids(self, movie_ids: Iterable[int]) -> set[int]:
+        ids = list(movie_ids)
+        if not ids:
+            return set()
+        return set(self.session.scalars(select(Movie.id).where(Movie.id.in_(ids))))
+
+    def detailed_ids(self, movie_ids: Iterable[int]) -> set[int]:
+        ids = list(movie_ids)
+        if not ids:
+            return set()
+        return set(self.session.scalars(
+            select(Movie.id).where(Movie.id.in_(ids), Movie.details_fetched.is_(True))
+        ))
+
+    def ids_missing_details(self, limit: Optional[int] = None) -> list[int]:
+        stmt = (select(Movie.id).where(Movie.details_fetched.is_(False))
+                .order_by(Movie.popularity.desc().nullslast()))
+        if limit:
+            stmt = stmt.limit(limit)
+        return list(self.session.scalars(stmt))
+
+    def ids_stale(self, older_than: datetime, limit: Optional[int] = None) -> list[int]:
+        stmt = (select(Movie.id)
+                .where(Movie.details_fetched.is_(True), Movie.details_fetched_at < older_than)
+                .order_by(Movie.details_fetched_at))
+        if limit:
+            stmt = stmt.limit(limit)
+        return list(self.session.scalars(stmt))
+
+    def search(
+        self,
+        query: str = "",
+        genre_ids: Sequence[int] = (),
+        year_from: Optional[int] = None,
+        year_to: Optional[int] = None,
+        min_vote: Optional[float] = None,
+        max_runtime: Optional[int] = None,
+        order: str = "popularity",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[Movie]:
+        stmt = select(Movie)
+        if query:
+            like = f"%{query.strip()}%"
+            stmt = stmt.where(or_(Movie.title.ilike(like), Movie.original_title.ilike(like),
+                                  Movie.title_en.ilike(like)))
+        if genre_ids:
+            stmt = stmt.where(Movie.id.in_(
+                select(movie_genres.c.movie_id).where(movie_genres.c.genre_id.in_(list(genre_ids)))
+            ))
+        if year_from:
+            stmt = stmt.where(Movie.release_year >= year_from)
+        if year_to:
+            stmt = stmt.where(Movie.release_year <= year_to)
+        if min_vote:
+            stmt = stmt.where(Movie.vote_average >= min_vote)
+        if max_runtime:
+            stmt = stmt.where(or_(Movie.runtime.is_(None), Movie.runtime <= max_runtime))
+        order_map = {
+            "popularity": Movie.popularity.desc().nullslast(),
+            "vote_average": Movie.vote_average.desc().nullslast(),
+            "vote_count": Movie.vote_count.desc().nullslast(),
+            "year": Movie.release_year.desc().nullslast(),
+            "title": Movie.title.asc(),
+        }
+        stmt = stmt.order_by(order_map.get(order, order_map["popularity"])).limit(limit).offset(offset)
+        return list(self.session.scalars(stmt))
+
+    def top_known_by_genre(self, genre_id: int, limit: int, exclude: Iterable[int] = (),
+                           min_votes: int = 500) -> list[Movie]:
+        exclude = list(exclude)
+        stmt = (select(Movie)
+                .join(movie_genres, movie_genres.c.movie_id == Movie.id)
+                .where(movie_genres.c.genre_id == genre_id, Movie.vote_count >= min_votes))
+        if exclude:
+            stmt = stmt.where(Movie.id.notin_(exclude))
+        stmt = stmt.order_by(Movie.vote_count.desc()).limit(limit)
+        return list(self.session.scalars(stmt))
+
+    def needing_embedding(self, model_name: str, limit: int) -> list[Movie]:
+        stmt = (select(Movie)
+                .where(Movie.details_fetched.is_(True),
+                       or_(Movie.embedding.is_(None), Movie.embedding_model != model_name))
+                .order_by(Movie.popularity.desc().nullslast())
+                .limit(limit))
+        return list(self.session.scalars(stmt))
+
+    def count_needing_embedding(self, model_name: str) -> int:
+        return self.session.scalar(
+            select(func.count(Movie.id)).where(
+                Movie.details_fetched.is_(True),
+                or_(Movie.embedding.is_(None), Movie.embedding_model != model_name))
+        ) or 0
+
+    def embedding_signature(self, model_name: str) -> tuple[int, str]:
+        row = self.session.execute(
+            select(func.count(Movie.id), func.max(Movie.embedding_updated_at))
+            .where(Movie.embedding.isnot(None), Movie.embedding_model == model_name)
+        ).one()
+        return int(row[0] or 0), str(row[1])
+
+    def counts(self) -> dict[str, int]:
+        total = self.session.scalar(select(func.count(Movie.id))) or 0
+        detailed = self.session.scalar(select(func.count(Movie.id)).where(Movie.details_fetched.is_(True))) or 0
+        embedded = self.session.scalar(select(func.count(Movie.id)).where(Movie.embedding.isnot(None))) or 0
+        return {"total": total, "detailed": detailed, "embedded": embedded}
+
+    # --- Írás -----------------------------------------------------------------
+    def upsert_stub(self, data: dict) -> tuple[Movie, bool]:
+        """Listából érkező alapadatok mentése. Visszatér: (film, új-e)."""
+        movie = self.session.get(Movie, data["id"])
+        created = movie is None
+        if created:
+            movie = Movie(id=data["id"], title=data.get("title") or data.get("original_title") or "?")
+            self.session.add(movie)
+        for field in STUB_FIELDS:
+            value = data.get(field)
+            # A részletes adatokat nem írjuk felül üres listaadattal.
+            if value is not None and (created or not movie.details_fetched or field in
+                                      ("vote_average", "vote_count", "popularity")):
+                setattr(movie, field, value)
+        if created and data.get("genre_ids"):
+            movie.genres = GenreRepository(self.session).by_ids(data["genre_ids"])
+        return movie, created
+
+    def save_details(self, data: dict) -> Movie:
+        movie = self.session.get(Movie, data["id"])
+        if movie is None:
+            movie = Movie(id=data["id"], title=data.get("title") or "?")
+            self.session.add(movie)
+        for field in DETAIL_FIELDS:
+            if field in data:
+                setattr(movie, field, data[field])
+        genre_repo = GenreRepository(self.session)
+        for genre_id, name in data.get("genres", []):
+            genre_repo.upsert(genre_id, name_hu=name)
+        self.session.flush()
+        movie.genres = genre_repo.by_ids([g for g, _ in data.get("genres", [])])
+
+        keywords = []
+        for kw_id, kw_name in data.get("keywords", []):
+            kw = self.session.get(Keyword, kw_id)
+            if kw is None:
+                kw = Keyword(id=kw_id, name=kw_name)
+                self.session.add(kw)
+            keywords.append(kw)
+        movie.keywords = keywords
+
+        movie.credits.clear()
+        self.session.flush()
+        seen: set[tuple[int, str]] = set()
+        for credit in data.get("credits", []):
+            key = (credit["person_id"], credit["role"])
+            if key in seen:
+                continue
+            seen.add(key)
+            person = self.session.get(Person, credit["person_id"])
+            if person is None:
+                person = Person(id=credit["person_id"], name=credit["name"],
+                                profile_path=credit.get("profile_path"))
+                self.session.add(person)
+            movie.credits.append(MovieCredit(person=person, role=credit["role"],
+                                             character=credit.get("character"),
+                                             order=credit.get("order", 0)))
+        movie.details_fetched = True
+        movie.details_fetched_at = utcnow()
+        return movie
+
+    def set_embedding(self, movie_id: int, vector: bytes, model_name: str, text_hash: str) -> None:
+        self.session.execute(
+            update(Movie).where(Movie.id == movie_id).values(
+                embedding=vector, embedding_model=model_name,
+                embedding_hash=text_hash, embedding_updated_at=utcnow())
+        )
+
+    def clear_embedding(self, movie_id: int) -> None:
+        self.session.execute(update(Movie).where(Movie.id == movie_id).values(
+            embedding=None, embedding_hash=None))
+
+
+class UserRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def create(self, name: str) -> User:
+        user = User(name=name, preferences={})
+        self.session.add(user)
+        self.session.flush()
+        return user
+
+    def get(self, user_id: int) -> Optional[User]:
+        return self.session.get(User, user_id)
+
+    def get_by_name(self, name: str) -> Optional[User]:
+        return self.session.scalar(select(User).where(func.lower(User.name) == name.lower()))
+
+    def all(self) -> list[User]:
+        return list(self.session.scalars(select(User).order_by(User.name)))
+
+    def delete(self, user_id: int) -> None:
+        user = self.get(user_id)
+        if user:
+            self.session.delete(user)
+
+
+class RatingRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def get(self, user_id: int, movie_id: int) -> Optional[Rating]:
+        return self.session.scalar(select(Rating).where(Rating.user_id == user_id, Rating.movie_id == movie_id))
+
+    def upsert(self, user_id: int, movie_id: int, score: float, aspects: dict | None,
+               review: str | None, source: str = "manual",
+               created_at: datetime | None = None) -> Rating:
+        rating = self.get(user_id, movie_id)
+        if rating is None:
+            rating = Rating(user_id=user_id, movie_id=movie_id, source=source,
+                            created_at=created_at or utcnow())
+            self.session.add(rating)
+        rating.score = float(score)
+        rating.aspects = dict(aspects or {})
+        rating.review = review or None
+        rating.updated_at = utcnow()
+        self.session.flush()
+        return rating
+
+    def delete(self, user_id: int, movie_id: int) -> bool:
+        result = self.session.execute(delete(Rating).where(Rating.user_id == user_id, Rating.movie_id == movie_id))
+        return bool(result.rowcount)
+
+    def for_user(self, user_id: int) -> list[Rating]:
+        return list(self.session.scalars(
+            select(Rating).where(Rating.user_id == user_id).order_by(Rating.created_at)))
+
+    def movie_ids(self, user_id: int) -> set[int]:
+        return set(self.session.scalars(select(Rating.movie_id).where(Rating.user_id == user_id)))
+
+    def signature(self, user_id: int) -> tuple[int, str]:
+        row = self.session.execute(
+            select(func.count(Rating.id), func.max(Rating.updated_at)).where(Rating.user_id == user_id)
+        ).one()
+        return int(row[0] or 0), str(row[1])
+
+
+class ListRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add(self, user_id: int, movie_id: int, list_type: str) -> bool:
+        if self.has(user_id, movie_id, list_type):
+            return False
+        self.session.add(UserMovieEntry(user_id=user_id, movie_id=movie_id, list_type=list_type))
+        self.session.flush()
+        return True
+
+    def remove(self, user_id: int, movie_id: int, list_type: str) -> bool:
+        result = self.session.execute(delete(UserMovieEntry).where(
+            UserMovieEntry.user_id == user_id, UserMovieEntry.movie_id == movie_id,
+            UserMovieEntry.list_type == list_type))
+        return bool(result.rowcount)
+
+    def has(self, user_id: int, movie_id: int, list_type: str) -> bool:
+        return self.session.scalar(select(UserMovieEntry.id).where(
+            UserMovieEntry.user_id == user_id, UserMovieEntry.movie_id == movie_id,
+            UserMovieEntry.list_type == list_type)) is not None
+
+    def movie_ids(self, user_id: int, list_type: str) -> set[int]:
+        return set(self.session.scalars(select(UserMovieEntry.movie_id).where(
+            UserMovieEntry.user_id == user_id, UserMovieEntry.list_type == list_type)))
+
+    def entries(self, user_id: int, list_type: str) -> list[UserMovieEntry]:
+        return list(self.session.scalars(
+            select(UserMovieEntry)
+            .where(UserMovieEntry.user_id == user_id, UserMovieEntry.list_type == list_type)
+            .order_by(UserMovieEntry.created_at.desc())))
+
+    def all_for_user(self, user_id: int) -> list[UserMovieEntry]:
+        return list(self.session.scalars(select(UserMovieEntry).where(UserMovieEntry.user_id == user_id)))
+
+    def statuses(self, user_id: int, movie_id: int) -> set[str]:
+        return set(self.session.scalars(select(UserMovieEntry.list_type).where(
+            UserMovieEntry.user_id == user_id, UserMovieEntry.movie_id == movie_id)))
+
+    def signature(self, user_id: int) -> tuple[int, str]:
+        row = self.session.execute(
+            select(func.count(UserMovieEntry.id), func.max(UserMovieEntry.created_at))
+            .where(UserMovieEntry.user_id == user_id)).one()
+        return int(row[0] or 0), str(row[1])
+
+
+class GenrePreferenceRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def set(self, user_id: int, genre_id: int, preference: int) -> None:
+        pref = self.session.get(GenrePreference, (user_id, genre_id))
+        if preference == 0:
+            if pref:
+                self.session.delete(pref)
+            return
+        if pref is None:
+            self.session.add(GenrePreference(user_id=user_id, genre_id=genre_id, preference=preference))
+        else:
+            pref.preference = preference
+
+    def for_user(self, user_id: int) -> dict[int, int]:
+        rows = self.session.scalars(select(GenrePreference).where(GenrePreference.user_id == user_id))
+        return {r.genre_id: r.preference for r in rows}
+
+    def replace(self, user_id: int, liked: Iterable[int], disliked: Iterable[int]) -> None:
+        self.session.execute(delete(GenrePreference).where(GenrePreference.user_id == user_id))
+        disliked = set(disliked)
+        for g in set(liked) - disliked:
+            self.session.add(GenrePreference(user_id=user_id, genre_id=g, preference=1))
+        for g in disliked:
+            self.session.add(GenrePreference(user_id=user_id, genre_id=g, preference=-1))
+
+
+class RecommendationLogRepository:
+    DEDUP_WINDOW = timedelta(hours=6)
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def log(self, user_id: int, items: Sequence[dict], context: str, model_type: str = "baseline") -> int:
+        """Ajánlások naplózása; ugyanazt a filmet a deduplikációs ablakon belül nem naplózza újra."""
+        if not items:
+            return 0
+        since = utcnow() - self.DEDUP_WINDOW
+        recent = set(self.session.scalars(select(RecommendationLog.movie_id).where(
+            RecommendationLog.user_id == user_id, RecommendationLog.created_at >= since,
+            RecommendationLog.movie_id.in_([i["movie_id"] for i in items]))))
+        added = 0
+        for item in items:
+            if item["movie_id"] in recent:
+                continue
+            self.session.add(RecommendationLog(
+                user_id=user_id, movie_id=item["movie_id"], context=context,
+                score=float(item["score"]), rank=int(item["rank"]),
+                predicted_rating=item.get("predicted_rating"),
+                reasons=list(item.get("reasons", []))[:6], model_type=model_type))
+            added += 1
+        return added
+
+    def mark_feedback(self, user_id: int, movie_id: int, feedback: str) -> int:
+        result = self.session.execute(
+            update(RecommendationLog)
+            .where(RecommendationLog.user_id == user_id, RecommendationLog.movie_id == movie_id,
+                   or_(RecommendationLog.feedback.is_(None), RecommendationLog.feedback != "rated"))
+            .values(feedback=feedback, feedback_at=utcnow()))
+        return result.rowcount or 0
+
+    def unanswered_counts(self, user_id: int) -> dict[int, int]:
+        rows = self.session.execute(
+            select(RecommendationLog.movie_id, func.count(RecommendationLog.id))
+            .where(RecommendationLog.user_id == user_id, RecommendationLog.feedback.is_(None))
+            .group_by(RecommendationLog.movie_id))
+        return {movie_id: count for movie_id, count in rows}
+
+    def for_user(self, user_id: int, limit: Optional[int] = None) -> list[RecommendationLog]:
+        stmt = (select(RecommendationLog).where(RecommendationLog.user_id == user_id)
+                .order_by(RecommendationLog.created_at.desc()))
+        if limit:
+            stmt = stmt.limit(limit)
+        return list(self.session.scalars(stmt))
+
+
+class ImportJobRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def get_or_create(self, source: str) -> ImportJob:
+        job = self.session.scalar(select(ImportJob).where(ImportJob.source == source))
+        if job is None:
+            job = ImportJob(source=source, next_page=1, status="idle", imported_count=0)
+            self.session.add(job)
+            self.session.flush()
+        return job
+
+    def all(self) -> list[ImportJob]:
+        return list(self.session.scalars(select(ImportJob).order_by(ImportJob.source)))
+
+    def reset(self, source: str) -> None:
+        job = self.get_or_create(source)
+        job.next_page = 1
+        job.status = "idle"
+        job.last_error = None
+
+
+class TrainedModelRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def add(self, model: TrainedModel) -> TrainedModel:
+        self.session.add(model)
+        self.session.flush()
+        return model
+
+    def active(self, user_id: int) -> Optional[TrainedModel]:
+        return self.session.scalar(select(TrainedModel).where(
+            TrainedModel.user_id == user_id, TrainedModel.is_active.is_(True))
+            .order_by(TrainedModel.trained_at.desc()))
+
+    def history(self, user_id: int) -> list[TrainedModel]:
+        return list(self.session.scalars(select(TrainedModel).where(TrainedModel.user_id == user_id)
+                                         .order_by(TrainedModel.trained_at.desc())))
+
+    def deactivate_all(self, user_id: int) -> None:
+        self.session.execute(update(TrainedModel).where(TrainedModel.user_id == user_id)
+                             .values(is_active=False))
+
+
+def catalog_rows(session: Session, model_name: str):
+    """Nyers, gyors lekérdezések az ajánló katalógusának felépítéséhez."""
+    movies = session.execute(
+        select(Movie.id, Movie.title, Movie.release_year, Movie.vote_average, Movie.vote_count,
+               Movie.popularity, Movie.runtime, Movie.original_language, Movie.embedding)
+        .where(Movie.embedding.isnot(None), Movie.embedding_model == model_name)
+    ).all()
+    genres = session.execute(select(movie_genres.c.movie_id, movie_genres.c.genre_id)).all()
+    keywords = session.execute(
+        select(movie_keywords.c.movie_id, movie_keywords.c.keyword_id, Keyword.name)
+        .join(Keyword, Keyword.id == movie_keywords.c.keyword_id)).all()
+    credits = session.execute(
+        select(MovieCredit.movie_id, MovieCredit.person_id, MovieCredit.role, MovieCredit.order, Person.name)
+        .join(Person, Person.id == MovieCredit.person_id)).all()
+    genre_names = {g.id: g.name for g in session.scalars(select(Genre))}
+    return movies, genres, keywords, credits, genre_names

@@ -1,0 +1,78 @@
+"""Sötét, Netflix-ihletésű megjelenés (CSS)."""
+from __future__ import annotations
+
+import streamlit as st
+
+ACCENT = "#E50914"
+
+CSS = f"""
+<style>
+:root {{
+  --accent: {ACCENT};
+  --bg: #141414;
+  --card: #1c1c1c;
+  --card-hover: #262626;
+  --muted: #a3a3a3;
+  --text: #f0efec;
+}}
+.block-container {{ padding-top: 1.6rem; padding-bottom: 3rem; max-width: 1500px; }}
+h1, h2, h3 {{ letter-spacing: -0.01em; }}
+h1 {{ font-weight: 800; }}
+[data-testid="stSidebar"] {{ background: #0b0b0b; border-right: 1px solid #222; }}
+.app-logo {{ font-size: 1.7rem; font-weight: 900; color: var(--accent); letter-spacing: .02em; margin-bottom: .2rem; }}
+.app-sub {{ color: var(--muted); font-size: .8rem; margin-bottom: 1rem; }}
+
+/* Vízszintesen görgethető filmsorok: a sor konténere st-key-hrow_* osztályt kap */
+div[class*="st-key-hrow_"] [data-testid="stHorizontalBlock"] {{
+  flex-wrap: nowrap !important; overflow-x: auto; overflow-y: hidden;
+  padding-bottom: .6rem; scroll-snap-type: x proximity; gap: .8rem;
+}}
+div[class*="st-key-hrow_"] [data-testid="stColumn"] {{
+  flex: 0 0 172px !important; min-width: 172px !important; width: 172px !important; scroll-snap-align: start;
+}}
+div[class*="st-key-hrow_"] [data-testid="stHorizontalBlock"]::-webkit-scrollbar {{ height: 8px; }}
+div[class*="st-key-hrow_"] [data-testid="stHorizontalBlock"]::-webkit-scrollbar-thumb {{ background: #333; border-radius: 4px; }}
+
+.row-title {{ font-size: 1.25rem; font-weight: 700; margin: 1.2rem 0 .4rem 0; }}
+
+.poster-card {{ position: relative; border-radius: 6px; overflow: hidden; background: var(--card);
+  transition: transform .18s ease, box-shadow .18s ease; }}
+.poster-card:hover {{ transform: scale(1.035); box-shadow: 0 8px 24px rgba(0,0,0,.6); }}
+.poster-card img {{ width: 100%; aspect-ratio: 2/3; object-fit: cover; display: block; }}
+.score-badge {{ position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,.78); color: #fff;
+  border: 1px solid var(--accent); border-radius: 4px; font-size: .72rem; font-weight: 700; padding: 1px 6px; }}
+.status-badge {{ position: absolute; top: 6px; left: 6px; background: rgba(0,0,0,.78); color: #fff;
+  border-radius: 4px; font-size: .7rem; padding: 1px 5px; }}
+.card-title {{ font-weight: 650; font-size: .86rem; line-height: 1.15rem; margin-top: .35rem;
+  overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  min-height: 2.3rem; }}
+.card-meta {{ color: var(--muted); font-size: .74rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+
+.detail-title {{ font-size: 1.5rem; font-weight: 800; margin-bottom: .1rem; }}
+.detail-meta {{ color: var(--muted); font-size: .9rem; margin-bottom: .5rem; }}
+.chip {{ display: inline-block; background: #2a2a2a; color: #e5e5e5; border-radius: 12px; padding: 1px 10px;
+  margin: 0 4px 4px 0; font-size: .76rem; }}
+.chip-verified {{ border: 1px solid #3987e5; }}
+.chip-estimated {{ border: 1px dashed #8a8a8a; color: #c3c2b7; }}
+.score-big {{ font-size: 1.6rem; font-weight: 800; color: #fff; }}
+.score-note {{ color: var(--muted); font-size: .72rem; }}
+.reason {{ margin: .15rem 0; font-size: .9rem; }}
+.warning-line {{ color: #f0b46a; font-size: .86rem; }}
+.hero {{ background: linear-gradient(90deg, rgba(229,9,20,.22), rgba(20,20,20,0)); border-radius: 10px;
+  padding: 1.1rem 1.4rem; margin-bottom: 1rem; }}
+.hero h1 {{ margin: 0; font-size: 2rem; }}
+.hero p {{ color: #d4d4d4; margin: .2rem 0 0 0; }}
+.stButton button {{ border-radius: 4px; }}
+div[data-testid="stPopover"] button {{ width: 100%; }}
+.member-line {{ font-size: .86rem; margin: .1rem 0; }}
+
+@media (max-width: 640px) {{
+  div[class*="st-key-hrow_"] [data-testid="stColumn"] {{ flex: 0 0 140px !important; min-width: 140px !important; width: 140px !important; }}
+  .hero h1 {{ font-size: 1.5rem; }}
+}}
+</style>
+"""
+
+
+def inject_css() -> None:
+    st.markdown(CSS, unsafe_allow_html=True)
