@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from typing import Optional
 
 import streamlit as st
@@ -18,6 +19,10 @@ COOKIE = "fj_session"
 
 
 def web_mode() -> bool:
+    """Bejelentkezés kötelező: ha be van kapcsolva, vagy a program felhős tárhelyen fut
+    (Streamlit Community Cloud: /mount/src) – ott soha nem lehet nyitott."""
+    if Path("/mount/src").is_dir():
+        return True
     return os.getenv("AUTH_REQUIRED", "").strip().lower() in ("1", "true", "yes", "on")
 
 
@@ -31,9 +36,10 @@ def _cookie_script(value: str, max_age: int) -> None:
 
 def _cookie_token() -> Optional[str]:
     try:
-        return st.context.cookies.get(COOKIE)
+        value = st.context.cookies.get(COOKIE)
     except Exception:  # noqa: BLE001 - régebbi Streamlit
         return None
+    return value if isinstance(value, str) and value else None
 
 
 def current_account(container) -> Optional[AccountInfo]:

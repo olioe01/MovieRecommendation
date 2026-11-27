@@ -15,6 +15,15 @@ import streamlit as st  # noqa: E402
 
 st.set_page_config(page_title="Filmajánló", page_icon="🎬", layout="wide", initial_sidebar_state="expanded")
 
+import os  # noqa: E402
+
+try:  # felhős tárhely (Streamlit Cloud): a Secrets értékei környezeti változóként is elérhetők legyenek
+    for _key, _value in st.secrets.items():
+        if isinstance(_value, (str, int, float)) and not os.getenv(_key):
+            os.environ[_key] = str(_value)
+except Exception:  # noqa: BLE001 - nincs secrets.toml (helyi futás)
+    pass
+
 from core.secrets_box import needs_unlock  # noqa: E402
 
 if needs_unlock():  # első indítás: egyszeri jelszó a közös beállításokhoz

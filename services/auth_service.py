@@ -295,7 +295,7 @@ class AuthService:
 
     # --- Munkamenet ------------------------------------------------------------------
     def session_account(self, token: Optional[str]) -> Optional[AccountInfo]:
-        if not token:
+        if not isinstance(token, str) or not token:
             return None
         with self.db.session() as session:
             record = session.get(AuthSession, _token_hash(token))
@@ -305,7 +305,7 @@ class AuthService:
             return self._info(account) if account else None
 
     def logout(self, token: Optional[str]) -> None:
-        if not token:
+        if not isinstance(token, str) or not token:
             return
         with self.db.session() as session:
             record = session.get(AuthSession, _token_hash(token))

@@ -54,4 +54,6 @@ def unseal(password: str, path: Path = SEALED_FILE) -> dict[str, str]:
 
 def needs_unlock(path: Path = SEALED_FILE) -> bool:
     """Igaz, ha van titkosított közös beállítás, de ezen a gépen még nincs kibontva."""
+    import config  # noqa: F401 - betölti a gép .env fájlját, mielőtt a DATABASE_URL-t vizsgáljuk
+
     return path.exists() and not (os.getenv("DATABASE_URL") or "").strip()
