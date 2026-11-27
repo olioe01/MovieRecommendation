@@ -1,6 +1,7 @@
 import streamlit as st
 
 from components.movie_card import render_grid, render_recommendation
+from components.person_picker import person_picker
 from components.state import current_user_id, get_container, require_user
 from services.tmdb_service import TMDBError
 
@@ -30,6 +31,11 @@ if similar_to:
         st.divider()
 
 genres = c.movies.genre_map()
+with st.container(border=True):
+    person = person_picker("Színész vagy rendező filmjei (opcionális)")
+    if person:
+        st.caption(f"Csak azok a filmek, amelyekben {person[1]} szerepel vagy amelyeket rendezett. "
+                   "A többi szűrő is érvényes.")
 with st.form("search_form", border=False):
     col1, col2 = st.columns([3, 1])
     query = col1.text_input("Cím (magyar vagy eredeti)", placeholder="pl. Eredet, Inception, Amélie…")
@@ -58,9 +64,9 @@ if online and query.strip():
 
 results = c.movies.search(query=query, genre_ids=genre_ids, year_from=years[0] if years[0] > 1920 else None,
                           year_to=years[1] if years[1] < 2030 else None, min_vote=min_vote or None,
-                          order=order, limit=60)
+                          order=order, limit=60, person_ids=(person[0],) if person else ())
 st.caption(f"{len(results)} találat (legfeljebb 60)")
 if results:
     render_grid(results, key="search", per_row=6, statuses=c.users.all_statuses(current_user_id()))
-elif query:
+elif query or person:
     st.info("Nincs találat a helyi adatbázisban." + (" Próbáld a TMDB-keresést!" if c.online else ""))

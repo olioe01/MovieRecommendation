@@ -152,3 +152,33 @@ def test_recommendation_feedback_logged(loaded):
         rows = RecommendationLogRepository(session).for_user(user.id)
     movie_ids = [r.movie_id for r in rows]
     assert len(movie_ids) == len(set(movie_ids))
+
+
+def test_person_search_and_person_filtered_recommendations(loaded):
+    people = loaded.movies.search_people("Actor romance")
+    assert people and all("romance" in p["name"].lower() for p in people)
+    actor = people[0]
+    movies = loaded.movies.search(person_ids=(actor["id"],), limit=100)
+    assert len(movies) == actor["movies"]
+    assert all(actor["id"] in {p.id for p in m.cast} for m in movies)
+    director = loaded.movies.search_people("Director thriller")[0]
+    assert director["directed"] > 0
+
+    user = loaded.users.create_user("Színészkedvelő")
+    recs = loaded.recommendations.recommend(
+        user.id, RecommendationRequest(limit=50, person_ids=(actor["id"],)), log=False)
+    assert recs and {r.movie_id for r in recs} <= {m.id for m in movies}
+    assert any("Szerepel benne" in reason for reason in recs[0].reasons)
+
+
+def test_home_has_favorite_actor_row(loaded):
+    user = loaded.users.create_user("Rajongó")
+    actor = loaded.movies.search_people("Actor scifi 1")[0]
+    movies = loaded.movies.search(person_ids=(actor["id"],), limit=100)
+    for m in movies[:2]:
+        loaded.ratings.rate(user.id, m.id, 10)
+    for m in loaded.movies.search(query="Horror Film", limit=3):
+        loaded.ratings.rate(user.id, m.id, 3)
+    titles = [title for title, _ in loaded.recommendations.home_sections(user.id, per_row=3)]
+    assert any(t.startswith("Kedvenc színészedtől: Actor scifi 1") or t.startswith("Kedvenc rendeződtől")
+               for t in titles), titles

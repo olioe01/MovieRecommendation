@@ -32,6 +32,7 @@ class RecommendationRequest:
     context_weight: float = 0.5           # 0 = csak tanult ízlés, 1 = csak az aktuális igény
     genre_ids: tuple[int, ...] = ()       # legalább az egyik műfaj legyen meg
     exclude_genre_ids: tuple[int, ...] = ()
+    person_ids: tuple[int, ...] = ()      # csak ezekkel a színészekkel/rendezőkkel készült filmek
     year_from: Optional[int] = None
     year_to: Optional[int] = None
     min_vote_average: Optional[float] = None
@@ -137,6 +138,11 @@ class Recommender:
                 mask &= cat.vote_average >= request.min_vote_average
             if request.min_vote_count:
                 mask &= np.nan_to_num(cat.vote_count) >= request.min_vote_count
+        if request.person_ids:
+            wanted_people = set(request.person_ids)
+            for i in np.flatnonzero(mask):
+                if not (wanted_people & set(cat.cast[i]) or wanted_people & set(cat.directors[i])):
+                    mask[i] = False
         # A szöveges kérésben kifejezetten tiltott műfajok („ne legyen horror”) kizáró szűrők.
         negated = {g for g, v in intent.genre_boosts.items() if v < 0} if intent else set()
         if request.genre_ids or request.exclude_genre_ids or negated:
@@ -327,6 +333,15 @@ class Recommender:
                 reasons.append("Illik a választott hangulathoz: " + "; ".join(mood_bits))
         if scored.intent is not None and scored.context is not None and float(scored.context[i]) > 0.5:
             reasons.append("A leírás, a műfajok és a kulcsszavak szemantikailag illeszkednek a szöveges kérésedhez.")
+
+        if request.person_ids:
+            wanted_people = set(request.person_ids)
+            directors = [cat.person_names.get(p, "?") for p in cat.directors[row] if p in wanted_people]
+            actors = [cat.person_names.get(p, "?") for p in cat.cast[row] if p in wanted_people]
+            if directors:
+                reasons.append("A keresett rendező filmje: " + ", ".join(directors))
+            if actors:
+                reasons.append("Szerepel benne: " + ", ".join(actors))
 
         neighbors = self.scorer.neighbors(profile, row)
         if neighbors:

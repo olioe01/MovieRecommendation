@@ -233,9 +233,9 @@ class RecommendationService:
         sections: list[tuple[str, list[Recommendation]]] = []
         used: set[int] = set()
 
-        def add(title: str, recs: list[Recommendation]) -> None:
+        def add(title: str, recs: list[Recommendation], min_items: int = 3) -> None:
             recs = [r for r in recs if r.movie_id not in used][:per_row]
-            if len(recs) >= 3:
+            if len(recs) >= min_items:
                 sections.append((title, recs))
                 used.update(r.movie_id for r in recs)
 
@@ -263,6 +263,18 @@ class RecommendationService:
         for genre_id in ([g for g, _ in top_genres] + liked_explicit)[:2]:
             add(f"Kedvenc műfajodból: {cat.genre_label(genre_id)}",
                 rank(RecommendationRequest(limit=per_row * 2, genre_ids=(genre_id,), context="home")))
+        # Kedvenc színész és rendező: legalább 2 értékelt filmje alapján, átlag feletti affinitással.
+        for label, affinity, stats in (("Kedvenc rendeződtől", profile.director_affinity, profile.director_stats),
+                                       ("Kedvenc színészedtől", profile.cast_affinity, profile.cast_stats)):
+            favorites = sorted(((p, a) for p, a in affinity.items() if a > 0.3 and stats.get(p, (0,))[0] >= 2),
+                               key=lambda x: -x[1])
+            for person_id, _ in favorites[:3]:
+                recs = rank(RecommendationRequest(limit=per_row * 3, person_ids=(person_id,), context="home",
+                                                  diversify=False))
+                before = len(sections)
+                add(f"{label}: {cat.person_names.get(person_id, '?')}", recs, min_items=2)
+                if len(sections) > before:
+                    break
         add("Rejtett kincsek – kevésbé ismert, jól értékelt filmek",
             [r for r in rank(RecommendationRequest(limit=per_row * 4, min_vote_average=7.0, context="home"))
              if cat.row(r.movie_id) is not None and cat.popularity_z[cat.index[r.movie_id]] < 0][:per_row])

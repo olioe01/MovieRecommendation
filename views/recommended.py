@@ -2,6 +2,7 @@ import streamlit as st
 
 from ai.recommender import RecommendationRequest
 from components.movie_card import render_recommendation
+from components.person_picker import person_picker
 from components.state import get_container, require_catalog, require_user, user_cache_signature
 
 c = get_container()
@@ -17,7 +18,9 @@ st.caption(f"{profile.n_ratings} értékelés alapján · személyre szabottság
            f"modell: {model_label}")
 
 genres = c.movies.genre_map()
-with st.expander("Szűrők", expanded=False):
+with st.expander("Szűrők", expanded=bool(st.session_state.get("rec_person_q"))):
+    person = person_picker("Színész vagy rendező (csak az ő filmjei, a te ízlésed szerint rangsorolva)",
+                           key="rec_person_q")
     col1, col2, col3 = st.columns(3)
     genre_ids = col1.multiselect("Műfaj (legalább egy)", list(genres), format_func=genres.get)
     exclude_genres = col1.multiselect("Kizárt műfajok", list(genres), format_func=genres.get)
@@ -31,6 +34,7 @@ with st.expander("Szűrők", expanded=False):
 
 request = RecommendationRequest(
     limit=count, genre_ids=tuple(genre_ids), exclude_genre_ids=tuple(exclude_genres),
+    person_ids=(person[0],) if person else (),
     year_from=years[0] if years[0] > 1920 else None, year_to=years[1] if years[1] < 2030 else None,
     min_vote_average=min_vote or None, max_runtime=max_runtime if max_runtime < 240 else None,
     diversity=diversity, include_watchlist=include_watchlist, context="personal")

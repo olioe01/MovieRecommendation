@@ -91,6 +91,16 @@ def details_dialog(movie_id: int) -> None:
             st.write("**Rendező:** " + ", ".join(p.name for p in movie.directors))
         if movie.cast:
             st.write("**Szereplők:** " + ", ".join(p.name for p in movie.cast[:8]))
+        people = (movie.directors + movie.cast)[:7]
+        if people:
+            st.caption("Filmjeik a Filmkeresőben:")
+            cols = st.columns(4)
+            for i, person in enumerate(people):
+                if cols[i % 4].button(person.name, key=f"person_{movie_id}_{person.id}", width="stretch"):
+                    from components.person_picker import open_person_search
+
+                    open_person_search(person.name)
+                    st.rerun()
         if movie.keywords:
             st.caption("TMDB-kulcsszavak: " + ", ".join(movie.keyword_names[:15]))
         if movie.original_language:

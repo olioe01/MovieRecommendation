@@ -13,6 +13,7 @@ első letöltése (Hugging Face) használ. GPU nem kell.
 | Profilok | Több független profil: értékelések, kedvencek, megnézendők, megnézett filmek, elutasított ajánlások, kedvelt/nem kedvelt műfajok, vélemények, korábbi ajánlások |
 | Értékelés | 1–10-es összpontszám + 12 opcionális szempont (történet, plot twist, romantika, humor, elvontság, pszichológiai mélység, izgalom, érzelmi hatás, karakterfejlődés, atmoszféra, befejezés, eredetiség) + rövid vélemény |
 | Ajánló | Sentence Transformers (`all-MiniLM-L6-v2`) embeddingek, súlyozott pozitív és negatív ízlésprofil, koszinusz-hasonlóság, kNN-alapú várható értékelés, műfaj-/rendező-/színész-/kulcsszó-affinitás, közösségi minőség, visszajelzések, MMR-diverzifikáció |
+| Színészek, rendezők | Filmkereső színész/rendező szerint, ajánlás egy adott színész/rendező filmjeiből a saját ízlésed szerint rangsorolva, „Kedvenc színészedtől / rendeződtől” sorok a főoldalon, a film adatlapjáról egy kattintással a szereplők filmjei |
 | Hangulat | 12 hangulat csúszkákkal + magyar szabadszöveges kérés helyi értelmezése, keverve a tanult ízléssel |
 | Közös filmnézés | 2+ profil, résztvevőnkénti súly, „misery penalty” és vétó a valakinek várhatóan nem tetsző filmekre |
 | Tanítható modell | Random Forest Regressor, amely csak akkor aktiválódik, ha keresztvalidációban mérhetően jobb az alapmodellnél |

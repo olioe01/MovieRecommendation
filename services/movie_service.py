@@ -6,7 +6,7 @@ from typing import Optional, Sequence
 
 from database.connection import Database
 from database.models import Genre, Movie
-from database.repositories import GenreRepository, MovieRepository
+from database.repositories import GenreRepository, MovieRepository, PersonRepository
 
 logger = logging.getLogger(__name__)
 
@@ -38,10 +38,15 @@ class MovieService:
     def search(self, query: str = "", genre_ids: Sequence[int] = (), year_from: Optional[int] = None,
                year_to: Optional[int] = None, min_vote: Optional[float] = None,
                max_runtime: Optional[int] = None, order: str = "popularity", limit: int = 40,
-               offset: int = 0) -> list[Movie]:
+               offset: int = 0, person_ids: Sequence[int] = ()) -> list[Movie]:
         with self.db.session() as session:
             return MovieRepository(session).search(query, genre_ids, year_from, year_to, min_vote,
-                                                   max_runtime, order, limit, offset)
+                                                   max_runtime, order, limit, offset, person_ids)
+
+    def search_people(self, query: str, limit: int = 20) -> list[dict]:
+        """Színész/rendező keresése név szerint: [{id, name, movies, directed}]."""
+        with self.db.session() as session:
+            return PersonRepository(session).search(query, limit)
 
     def search_online(self, query: str) -> list[Movie]:
         """TMDB-keresés: a találatok az adatbázisba kerülnek (duplikáció nélkül)."""

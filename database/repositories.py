@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Iterable, Optional, Sequence
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from database.models import (
@@ -120,8 +120,12 @@ class MovieRepository:
         order: str = "popularity",
         limit: int = 50,
         offset: int = 0,
+        person_ids: Sequence[int] = (),
     ) -> list[Movie]:
         stmt = select(Movie)
+        if person_ids:
+            stmt = stmt.where(Movie.id.in_(
+                select(MovieCredit.movie_id).where(MovieCredit.person_id.in_(list(person_ids)))))
         if query:
             like = f"%{query.strip()}%"
             stmt = stmt.where(or_(Movie.title.ilike(like), Movie.original_title.ilike(like),
@@ -269,6 +273,33 @@ class MovieRepository:
     def clear_embedding(self, movie_id: int) -> None:
         self.session.execute(update(Movie).where(Movie.id == movie_id).values(
             embedding=None, embedding_hash=None))
+
+
+class PersonRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def search(self, query: str, limit: int = 20) -> list[dict]:
+        """Színészek és rendezők név szerint; a több filmmel szereplők előbb."""
+        query = (query or "").strip()
+        if len(query) < 2:
+            return []
+        n_movies = func.count(func.distinct(MovieCredit.movie_id))
+        directed = func.sum(case((MovieCredit.role == "director", 1), else_=0))
+        rows = self.session.execute(
+            select(Person.id, Person.name, n_movies, directed)
+            .join(MovieCredit, MovieCredit.person_id == Person.id)
+            .where(Person.name.ilike(f"%{query}%"))
+            .group_by(Person.id, Person.name)
+            .order_by(n_movies.desc(), Person.name)
+            .limit(limit))
+        return [{"id": pid, "name": name, "movies": int(n), "directed": int(d or 0)} for pid, name, n, d in rows]
+
+    def names(self, person_ids: Iterable[int]) -> dict[int, str]:
+        ids = list(person_ids)
+        if not ids:
+            return {}
+        return dict(self.session.execute(select(Person.id, Person.name).where(Person.id.in_(ids))).all())
 
 
 class UserRepository:
