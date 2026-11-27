@@ -1,4 +1,6 @@
 # Futtatás: pip install -r requirements.txt
+# A PyTorch processzoros (kisebb) változata – felhős tárhelyen (Streamlit Cloud) is ez települ:
+--extra-index-url https://download.pytorch.org/whl/cpu
 # CPU-only PyTorch (kisebb, GPU nem kell) – ajánlott előbb külön telepíteni:
 #   pip install torch --index-url https://download.pytorch.org/whl/cpu
 streamlit>=1.40

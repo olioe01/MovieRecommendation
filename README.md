@@ -155,7 +155,7 @@ szöveges/hangulati kérésnél egyszer letöltődik.
 
 ## Weboldal (bárhonnan, bármilyen eszközről)
 
-A program weboldalként is fut (Hugging Face Spaces, `Dockerfile`), bejelentkezéssel:
+A program weboldalként is fut (ingyenesen a Streamlit Community Cloudon, vagy Dockerrel bárhol), bejelentkezéssel:
 
 * **Regisztráció:** felhasználónév + e-mail + jelszó; az e-mail-címet egy kóddal kell megerősíteni.
 * **Belépés kétlépcsős:** jelszó, majd az e-mailben kapott 6 jegyű kód (10 percig érvényes).
@@ -164,7 +164,7 @@ A program weboldalként is fut (Hugging Face Spaces, `Dockerfile`), bejelentkez�
 * Mindenki csak a saját profilját kezelheti; a közös filmnézésnél egymás ízlését látjátok.
 * Ugyanazt a közös adatbázist használja, mint a telepített program.
 
-Üzemeltetés: a Space titkos változói `DATABASE_URL`, `TMDB_READ_TOKEN`, `BREVO_API_KEY` (e-mail-küldés,
+Üzemeltetés: a tárhely titkos változói (Streamlit Cloud: *Settings → Secrets*) `DATABASE_URL`, `TMDB_READ_TOKEN`, `BREVO_API_KEY` (e-mail-küldés,
 <https://brevo.com>), `MAIL_FROM`, opcionálisan `PROFILE_CLAIMS` (`profilnév:email` – meglévő profil
 átvétele regisztrációkor). Feltöltés: `HF_TOKEN=... ./deploy_hf.sh felhasznalo/filmajanlo`.
 
