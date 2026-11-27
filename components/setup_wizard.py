@@ -48,6 +48,11 @@ def _apply(values: dict[str, str]) -> None:
 
 
 def render_connection_forms(expanded: bool = True) -> None:
+    from components.auth import web_mode
+
+    if web_mode():  # a weboldal kapcsolatait csak az üzemeltető állítja (titkos környezeti változók)
+        st.info("A filmadatbázis kapcsolatait a weboldal üzemeltetője állítja be.")
+        return
     c = get_container()
     st.markdown("#### Honnan jöjjenek a filmek?")
     col_a, col_b = st.columns(2)

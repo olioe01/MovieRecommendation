@@ -153,6 +153,21 @@ szöveges/hangulati kérésnél egyszer letöltődik.
 * Internetkapcsolat kell a használathoz; az ajánlás számítása továbbra is a saját gépen történik.
 * Nagyobb késleltetésű kapcsolatnál az oldalak kicsit lassabban töltődnek be, mint helyi fájllal.
 
+## Weboldal (bárhonnan, bármilyen eszközről)
+
+A program weboldalként is fut (Hugging Face Spaces, `Dockerfile`), bejelentkezéssel:
+
+* **Regisztráció:** felhasználónév + e-mail + jelszó; az e-mail-címet egy kóddal kell megerősíteni.
+* **Belépés kétlépcsős:** jelszó, majd az e-mailben kapott 6 jegyű kód (10 percig érvényes).
+  „Maradjak bejelentkezve” esetén az eszköz 30 napig megjegyzi.
+* **Elfelejtett jelszó:** új jelszó e-mailes kóddal (minden eszközről kijelentkeztet).
+* Mindenki csak a saját profilját kezelheti; a közös filmnézésnél egymás ízlését látjátok.
+* Ugyanazt a közös adatbázist használja, mint a telepített program.
+
+Üzemeltetés: a Space titkos változói `DATABASE_URL`, `TMDB_READ_TOKEN`, `BREVO_API_KEY` (e-mail-küldés,
+<https://brevo.com>), `MAIL_FROM`, opcionálisan `PROFILE_CLAIMS` (`profilnév:email` – meglévő profil
+átvétele regisztrációkor). Feltöltés: `HF_TOKEN=... ./deploy_hf.sh felhasznalo/filmajanlo`.
+
 ## Hogyan működik az ajánlás?
 
 ### 1. Embeddingek

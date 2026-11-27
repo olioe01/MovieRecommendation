@@ -68,12 +68,20 @@ def _m005_app_meta(conn: Connection) -> None:
     ))
 
 
+def _m006_accounts(conn: Connection) -> None:
+    from database.models import Account, AuthCode, AuthSession
+
+    for model in (Account, AuthCode, AuthSession):
+        model.__table__.create(conn, checkfirst=True)
+
+
 MIGRATIONS: list[Migration] = [
     Migration(1, "Kezdeti séma", _m001_initial),
     Migration(2, "Teljesítmény-indexek", _m002_indexes),
     Migration(3, "Értékelés forrása, ajánlási modell típusa", _m003_rating_source),
     Migration(4, "Betanított modell tárolása az adatbázisban", _m004_model_blob),
     Migration(5, "Programverzió és szinkronállapot tárolása", _m005_app_meta),
+    Migration(6, "Webes fiókok, belépési kódok, munkamenetek", _m006_accounts),
 ]
 
 

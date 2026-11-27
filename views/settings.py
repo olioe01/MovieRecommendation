@@ -19,7 +19,11 @@ user = c.users.get_user(user_id) if user_id else None
 
 # --- Profilok -----------------------------------------------------------------------
 with tabs[0]:
+    from components.auth import web_mode
+
     users = c.users.list_users()
+    if web_mode():  # a weboldalon mindenki csak a saját profilját kezelheti
+        users = [u for u in users if u.id == user_id]
     st.write(f"{len(users)} profil. Minden profil saját értékeléseket, listákat és ízlésprofilt tárol.")
     for u in users:
         with st.container(border=True):

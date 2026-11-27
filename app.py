@@ -36,6 +36,17 @@ container = get_container()
 check_sync()
 st.markdown(f"<div class='app-version'>v{APP_VERSION}</div>", unsafe_allow_html=True)
 
+from components import auth as web_auth  # noqa: E402
+
+account = None
+if web_auth.web_mode():  # weboldal: bejelentkezés kötelező (jelszó + e-mailes kód)
+    account = web_auth.current_account(container)
+    if account is None:
+        web_auth.render_login(container)
+        st.stop()
+    st.session_state["user_id"] = account.user_id
+    web_auth.write_pending_cookie()
+
 PAGES = {
     "home": st.Page("views/home.py", title="Főoldal", icon=":material/home:", default=True),
     "recommended": st.Page("views/recommended.py", title="Neked ajánlott", icon=":material/auto_awesome:"),
@@ -54,8 +65,13 @@ PAGES = {
 # --- Oldalsáv: profilválasztó -------------------------------------------------------
 with st.sidebar:
     st.markdown("<div class='app-logo'>FILMAJÁNLÓ</div>"
-                "<div class='app-sub'>Helyben futó, személyre szabott MI-ajánló</div>", unsafe_allow_html=True)
-    users = container.users.list_users()
+                "<div class='app-sub'>Személyre szabott MI-ajánló</div>", unsafe_allow_html=True)
+    users = [] if account else container.users.list_users()
+    if account:
+        st.markdown(f"**{account.username}**")
+        st.caption(account.email)
+        if st.button("Kijelentkezés", icon=":material/logout:"):
+            web_auth.logout(container)
     if "_select_user" in st.session_state:  # widget előtti beállítás (új/törölt profil után)
         st.session_state["user_id"] = st.session_state.pop("_select_user")
     if users:
@@ -64,16 +80,17 @@ with st.sidebar:
             st.session_state["user_id"] = ids[0]
         names = {u.id: u.name for u in users}
         st.selectbox("Profil", ids, format_func=lambda i: names[i], key="user_id")
-    with st.expander("Új profil", icon=":material/person_add:", expanded=not users):
-        with st.form("new_profile", clear_on_submit=True, border=False):
-            new_name = st.text_input("Név", max_chars=100)
-            if st.form_submit_button("Létrehozás", type="primary"):
-                try:
-                    user = container.users.create_user(new_name)
-                    st.session_state["_select_user"] = user.id
-                    st.rerun()
-                except UserServiceError as exc:
-                    st.error(str(exc))
+    if not account:  # a weboldalon a profil a regisztrációval jön létre
+        with st.expander("Új profil", icon=":material/person_add:", expanded=not users):
+            with st.form("new_profile", clear_on_submit=True, border=False):
+                new_name = st.text_input("Név", max_chars=100)
+                if st.form_submit_button("Létrehozás", type="primary"):
+                    try:
+                        user = container.users.create_user(new_name)
+                        st.session_state["_select_user"] = user.id
+                        st.rerun()
+                    except UserServiceError as exc:
+                        st.error(str(exc))
     counts = container.movies.counts()
     st.caption(f"{counts['total']} film · {counts['embedded']} ajánlásra kész"
                + ("" if container.online else " · offline (nincs TMDB-kulcs)"))

@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 SKIP_TABLES = {"schema_version", "app_meta"}
 AUTOINCREMENT_TABLES = ["users", "ratings", "user_movie_entries", "recommendation_logs", "import_jobs",
-                        "trained_models", "movie_credits"]
+                        "trained_models", "movie_credits", "accounts", "auth_codes"]
 
 
 class TransferError(RuntimeError):

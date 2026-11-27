@@ -9,6 +9,7 @@ from ai.embeddings import Encoder, EmbeddingService, SentenceTransformerEncoder
 from config import Settings, get_settings, setup_logging
 from database.connection import Database
 from database.sync import SyncStatus, open_database
+from services.auth_service import AuthService
 from services.export_service import ExportService
 from services.import_service import MovieImportService
 from services.movie_service import MovieService
@@ -35,6 +36,7 @@ class ServiceContainer:
     stats: StatsService
     exports: ExportService
     sync: SyncStatus = field(default_factory=lambda: SyncStatus("local"))
+    auth: Optional[AuthService] = None
 
     @property
     def online(self) -> bool:
@@ -65,5 +67,5 @@ def build_container(settings: Optional[Settings] = None, encoder: Optional[Encod
         settings=settings, db=db, tmdb=tmdb_client, importer=importer,
         movies=MovieService(db, importer), users=users, ratings=ratings, embeddings=embeddings,
         recommendations=recommendations, stats=StatsService(db, recommendations),
-        exports=ExportService(db, ratings, users, importer), sync=sync,
+        exports=ExportService(db, ratings, users, importer), sync=sync, auth=AuthService(db),
     )
