@@ -153,9 +153,13 @@ szöveges/hangulati kérésnél egyszer letöltődik.
 * Internetkapcsolat kell a használathoz; az ajánlás számítása továbbra is a saját gépen történik.
 * Nagyobb késleltetésű kapcsolatnál az oldalak kicsit lassabban töltődnek be, mint helyi fájllal.
 
-## Weboldal (bárhonnan, bármilyen eszközről)
+## Weboldal (alapból kikapcsolva)
 
-A program weboldalként is fut (ingyenesen a Streamlit Community Cloudon, vagy Dockerrel bárhol), bejelentkezéssel:
+**A program helyben fut**, bejelentkezés nélkül: a profilt a bal oldali sávban választod ki, és a
+közös adatbázis miatt minden gépen ugyanazok a profilok és értékelések látszanak. A felhős változat
+alapból csak egy tájékoztatót mutat; a `WEB_ENABLED=1` titkos változóval kapcsolható vissza.
+
+A program weboldalként is futhat (ingyenesen a Streamlit Community Cloudon, vagy Dockerrel bárhol), bejelentkezéssel:
 
 * **Regisztráció:** felhasználónév + e-mail + jelszó; az e-mail-címet egy kóddal kell megerősíteni.
 * **Belépés:** felhasználónév/e-mail + jelszó. „Maradjak bejelentkezve” esetén az eszköz 30 napig

@@ -26,6 +26,11 @@ def web_mode() -> bool:
     return os.getenv("AUTH_REQUIRED", "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def web_enabled() -> bool:
+    """A weboldalas változat alapból ki van kapcsolva (a program helyben fut); ``WEB_ENABLED=1`` kapcsolja be."""
+    return os.getenv("WEB_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _cookie_script(value: str, max_age: int) -> None:
     js_value = json.dumps(f"{COOKIE}={value}; max-age={max_age}; path=/")
     components.html(

@@ -24,6 +24,24 @@ try:  # felhős tárhely (Streamlit Cloud): a Secrets értékei környezeti vál
 except Exception:  # noqa: BLE001 - nincs secrets.toml (helyi futás)
     pass
 
+from components import auth as web_auth  # noqa: E402
+
+if web_auth.web_mode() and not web_auth.web_enabled():  # a weboldal ki van kapcsolva: csak helyben fut
+    from components.styles import inject_css as _web_css
+
+    _web_css()
+    _, _center, _ = st.columns([1, 2, 1])
+    with _center:
+        st.markdown("<div class='app-logo'>FILMAJÁNLÓ</div>"
+                    "<div class='app-sub'>Személyre szabott MI-filmajánló</div>", unsafe_allow_html=True)
+        st.info("A Filmajánló már nem weboldalként, hanem a saját gépeden fut. Telepítsd, és az asztali "
+                "**Filmajánló** ikonnal indítsd. A profilok és az értékelések a közös adatbázisban vannak, "
+                "minden gépen ugyanazok.")
+        st.markdown("Windows (PowerShell):")
+        st.code("irm https://raw.githubusercontent.com/olioe01/MovieRecommendation/main/install.ps1 | iex",
+                language="powershell")
+    st.stop()
+
 from core.secrets_box import needs_unlock  # noqa: E402
 
 if needs_unlock():  # első indítás: egyszeri jelszó a közös beállításokhoz
@@ -44,8 +62,6 @@ inject_css()
 container = get_container()
 check_sync()
 st.markdown(f"<div class='app-version'>v{APP_VERSION}</div>", unsafe_allow_html=True)
-
-from components import auth as web_auth  # noqa: E402
 
 account = None
 if web_auth.web_mode():  # weboldal: bejelentkezés kötelező (jelszó + e-mailes kód)
