@@ -107,3 +107,37 @@ def test_statistics(loaded):
     assert not loaded.stats.timeline(user.id).empty
     drift = loaded.stats.profile_drift(user.id)
     assert not drift.empty and drift["Hasonlóság a mostani profilhoz"].iloc[-1] == pytest.approx(1.0, abs=1e-5)
+
+
+def test_save_env_values_replaces_and_appends(tmp_path, monkeypatch):
+    import os
+
+    from config import save_env_values
+
+    env = tmp_path / ".env"
+    env.write_text("# megjegyzés\nTMDB_API_KEY=\nLOG_LEVEL=INFO\n", encoding="utf-8")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    save_env_values({"TMDB_API_KEY": "abc", "DATABASE_URL": "postgresql://x"}, env)
+    text = env.read_text(encoding="utf-8")
+    assert "TMDB_API_KEY=abc" in text and "DATABASE_URL=postgresql://x" in text
+    assert "# megjegyzés" in text and "LOG_LEVEL=INFO" in text
+    assert os.environ["DATABASE_URL"] == "postgresql://x"
+    monkeypatch.delenv("DATABASE_URL")
+    monkeypatch.delenv("TMDB_API_KEY")
+
+
+def test_all_ratings_and_profile_summaries(loaded):
+    a = loaded.users.create_user("Ádám")
+    b = loaded.users.create_user("Bea")
+    ids = cluster_ids(loaded, "comedy")[:3]
+    loaded.ratings.rate(a.id, ids[0], 9, review="Nagyon vicces")
+    loaded.ratings.rate(a.id, ids[1], 8)
+    loaded.ratings.rate(b.id, ids[0], 3)
+    loaded.users.add_to_list(a.id, ids[0], ListType.FAVORITE)
+    df = loaded.stats.all_ratings()
+    assert len(df) == 3 and set(df["Profil"]) == {"Ádám", "Bea"}
+    assert df[(df["Profil"] == "Ádám") & (df["movie_id"] == ids[0])]["Kedvenc"].iloc[0]
+    summaries = {s["name"]: s for s in loaded.stats.profile_summaries(df)}
+    assert summaries["Ádám"]["rated"] == 2 and summaries["Ádám"]["favorites"] == 1
+    assert summaries["Ádám"]["top_genres"][0][0] == "Vígjáték"
+    assert summaries["Bea"]["mean"] == 3

@@ -47,7 +47,17 @@ with tab_quick:
               if m.id not in seen_or_skipped]
 
     if not movies:
-        st.info("Nincs több értékelhető ismert film. Importálj további filmeket, vagy használd a keresőt.")
+        st.info("Nincs több értékelhető ismert film. Tölts le továbbiakat a TMDB-ről, vagy használd a keresőt.")
+        if c.online and st.button("További 500 ismert film letöltése", icon=":material/download:", type="primary"):
+            bar = st.progress(0.0, text="Letöltés a TMDB-ről…")
+            report = c.importer.run_import(
+                "most_voted", 25, progress=lambda stage, d, t: bar.progress(min(d / max(t, 1), 1.0),
+                                                                            text=f"{stage}: {d}/{t}"))
+            c.embeddings.generate_missing(progress=lambda d, t: bar.progress(d / max(t, 1),
+                                                                            text=f"Embeddingek: {d}/{t}"))
+            st.session_state.pop("_onboarding_key", None)
+            flash(f"{report.new_movies} új film letöltve.", "🎬")
+            st.rerun()
     else:
         with st.form("onboarding_form"):
             per_row = 5

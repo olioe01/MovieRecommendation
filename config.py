@@ -135,3 +135,25 @@ def setup_logging(settings: Settings | None = None) -> None:
     for noisy in ("urllib3", "sentence_transformers", "httpx", "filelock"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     _LOGGING_CONFIGURED = True
+
+
+ENV_FILE = BASE_DIR / ".env"
+
+
+def save_env_values(values: dict[str, str], env_file: Path = ENV_FILE) -> None:
+    """Kulcs–érték párok mentése a .env fájlba (meglévő sorok cseréje, újak hozzáfűzése),
+    és azonnali érvényesítése a futó folyamatban."""
+    lines = env_file.read_text(encoding="utf-8").splitlines() if env_file.exists() else []
+    remaining = dict(values)
+    for i, line in enumerate(lines):
+        key = line.split("=", 1)[0].strip()
+        if key in remaining:
+            lines[i] = f"{key}={remaining.pop(key)}"
+    lines.extend(f"{k}={v}" for k, v in remaining.items())
+    env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    try:
+        os.chmod(env_file, 0o600)
+    except OSError:  # pragma: no cover - Windows
+        pass
+    os.environ.update(values)
+    get_settings.cache_clear()

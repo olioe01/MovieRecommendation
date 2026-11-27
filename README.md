@@ -16,57 +16,64 @@ első letöltése (Hugging Face) használ. GPU nem kell.
 | Hangulat | 12 hangulat csúszkákkal + magyar szabadszöveges kérés helyi értelmezése, keverve a tanult ízléssel |
 | Közös filmnézés | 2+ profil, résztvevőnkénti súly, „misery penalty” és vétó a valakinek várhatóan nem tetsző filmekre |
 | Tanítható modell | Random Forest Regressor, amely csak akkor aktiválódik, ha keresztvalidációban mérhetően jobb az alapmodellnél |
+| Profilok | Az összes profil áttekintése, kinek mi tetszett, kereshető és szűrhető lista (profil, műfaj, pontszám, kedvenc, vélemény), filmenkénti összehasonlítás |
 | Statisztikák | Megfigyelt vs. becsült preferenciák, eloszlás, kedvenc műfajok/rendezők/színészek/témák, ajánlások eredményessége, ízlésprofil változása |
 | Adatmozgatás | Profil export/import (JSON), értékelések (CSV), teljes filmkatalógus (JSON/CSV) |
 
-## Telepítés
-
-Python 3.10 vagy újabb kell.
+## Telepítés – egy sorral
 
 ### Windows
 
-1. Kattints duplán a `setup_windows.bat` fájlra. Ez létrehozza a `.venv` környezetet, és telepíti a
-   függőségeket (CPU-s PyTorch-csal).
-2. Nyisd meg a létrejött `.env` fájlt, és írd be a TMDB-kulcsot (lásd lent).
-3. Indítás: `run_windows.bat`. Ha a böngésző nem nyílik meg magától: <http://localhost:8501>.
-
-Kézzel, PowerShellben:
+Nyisd meg a **PowerShellt** (Start menü → „PowerShell”), másold be ezt a sort, és nyomj Entert:
 
 ```powershell
-py -3 -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install torch --index-url https://download.pytorch.org/whl/cpu
-pip install -r requirements.txt
-copy .env.example .env
-streamlit run app.py
+irm https://raw.githubusercontent.com/olioe01/MovieRecommendation/main/install.ps1 | iex
 ```
+
+Ennyi. Rendszergazdai jog, Git vagy előre telepített Python nem kell. A telepítő:
+
+1. Telepíti a Python 3.12-t, ha nincs megfelelő a gépen (csak a te felhasználódra).
+2. Letölti a programot ide: `%LOCALAPPDATA%\Filmajanlo`.
+3. Telepíti a szükséges csomagokat és a helyi MI-modellt. Első alkalommal ez 3–6 perc és kb. 700 MB.
+4. Létrehozza az asztali és a Start menüs **Filmajánló** ikont, és elindítja a programot a böngészőben.
+
+Később az asztali ikonnal indíthatod. **Frissítés:** futtasd újra ugyanezt a sort. A beállításaid és
+az adataid megmaradnak.
 
 ### Linux / macOS
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install torch --index-url https://download.pytorch.org/whl/cpu   # macOS-en elég: pip install torch
+curl -fsSL https://raw.githubusercontent.com/olioe01/MovieRecommendation/main/install.sh | bash
+```
+
+Ehhez Python 3.10–3.13 kell (Ubuntun: `sudo apt install python3 python3-venv`, macOS-en:
+`brew install python@3.12`). A program helye: `~/Filmajanlo`. Indítás: `~/Filmajanlo/filmajanlo.sh`.
+
+### Első indítás
+
+A program megkérdezi, honnan jöjjenek a filmek. Fájlt nem kell szerkeszteni:
+
+* **Közös adatbázis címe.** Ha valaki (pl. a barátod) megosztotta veled. Azonnal látod az összes
+  filmet, profilt és értékelést, és amit te csinálsz, az nála is megjelenik.
+* **Saját TMDB-kulcs** (ingyenes: <https://www.themoviedb.org/settings/api>). Utána egy gombnyomással
+  letölthetsz kb. 500 ismert filmet.
+
+Ezek később a *Beállítások → Filmadatbázis → Kapcsolatok* résznél módosíthatók.
+
+### Kézi telepítés fejlesztőknek
+
+```bash
+git clone https://github.com/olioe01/MovieRecommendation.git && cd MovieRecommendation
+python -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
-cp .env.example .env
+cp .env.example .env                                      # opcionális: a kulcsok a felületen is megadhatók
 streamlit run app.py
 ```
 
-### TMDB API-kulcs
-
-Ingyenes regisztráció után a <https://www.themoviedb.org/settings/api> oldalon kapsz kulcsot.
-A `.env` fájlba elég az egyik:
-
-```
-TMDB_API_KEY=...        # v3 API-kulcs
-TMDB_READ_TOKEN=...     # vagy v4 „API Read Access Token”
-```
-
-A kulcs csak környezeti változóból / `.env`-ből olvasódik; a `.env` szerepel a `.gitignore`-ban.
-
 ## Első lépések
 
-1. **Profil:** a bal oldali sávban hozz létre egy profilt.
+1. **Profil:** a bal oldali sávban hozz létre egy profilt (közös adatbázisnál válaszd ki a sajátodat).
 2. **Filmek importálása:** *Beállítások → Filmadatbázis*. Ajánlott forrás: „Legtöbb szavazatot
    kapott (ismert) filmek”. 25 oldal kb. 500 film; 100–250 oldal kb. 2000–5000 film. Az import
    bármikor megszakítható, és onnan folytatódik, ahol abbamaradt. Az embeddingek az import után
@@ -271,13 +278,18 @@ MovieRecommender/
 │   ├── rating_model.py       # Random Forest modell
 │   └── evaluation.py         # reprodukálható kiértékelés
 ├── components/               # újrahasznosítható UI-elemek (kártyák, dialógusok, diagramok, CSS)
-├── pages/                    # a 11 menüpont oldalai
+├── views/                    # a menüpontok oldalai (szándékosan nem „pages”, lásd lent)
+├── install.ps1 / install.sh  # egysoros telepítők
 ├── tests/                    # automatikus tesztek (hálózat és letöltött modell nélkül)
 ├── data/                     # SQLite-adatbázis, modellek, naplók (futáskor jön létre)
 ├── .streamlit/config.toml    # sötét téma
 ├── .env.example
 └── requirements.txt
 ```
+
+Az oldalak mappája szándékosan `views/` és nem `pages/`: a Streamlit a `pages/` nevű mappát
+közvetlen linkkel megnyitva a régi, automatikus navigációval töltené be, és ilyenkor eltűnne az
+oldalsáv.
 
 Az `ai/` modulok nem függenek a Streamlittől. Az adatbázist csak a `Catalog.load` és az
 `EmbeddingService` éri el (a repositorykon keresztül), így a modellek önállóan tesztelhetők és

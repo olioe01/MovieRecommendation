@@ -24,17 +24,18 @@ inject_css()
 container = get_container()
 
 PAGES = {
-    "home": st.Page("pages/home.py", title="Főoldal", icon=":material/home:", default=True),
-    "recommended": st.Page("pages/recommended.py", title="Neked ajánlott", icon=":material/auto_awesome:"),
-    "search": st.Page("pages/search.py", title="Filmkereső", icon=":material/search:"),
-    "rate": st.Page("pages/rate.py", title="Filmek értékelése", icon=":material/star:"),
-    "watched": st.Page("pages/watched.py", title="Megnézett filmek", icon=":material/movie:"),
-    "favorites": st.Page("pages/favorites.py", title="Kedvencek", icon=":material/favorite:"),
-    "watchlist": st.Page("pages/watchlist.py", title="Megnézendő filmek", icon=":material/bookmark:"),
-    "mood": st.Page("pages/mood.py", title="Hangulatalapú ajánlás", icon=":material/theater_comedy:"),
-    "group": st.Page("pages/group.py", title="Közös filmnézés", icon=":material/group:"),
-    "statistics": st.Page("pages/statistics.py", title="Statisztikák", icon=":material/bar_chart:"),
-    "settings": st.Page("pages/settings.py", title="Beállítások", icon=":material/settings:"),
+    "home": st.Page("views/home.py", title="Főoldal", icon=":material/home:", default=True),
+    "recommended": st.Page("views/recommended.py", title="Neked ajánlott", icon=":material/auto_awesome:"),
+    "search": st.Page("views/search.py", title="Filmkereső", icon=":material/search:"),
+    "rate": st.Page("views/rate.py", title="Filmek értékelése", icon=":material/star:"),
+    "watched": st.Page("views/watched.py", title="Megnézett filmek", icon=":material/movie:"),
+    "favorites": st.Page("views/favorites.py", title="Kedvencek", icon=":material/favorite:"),
+    "watchlist": st.Page("views/watchlist.py", title="Megnézendő filmek", icon=":material/bookmark:"),
+    "mood": st.Page("views/mood.py", title="Hangulatalapú ajánlás", icon=":material/theater_comedy:"),
+    "group": st.Page("views/group.py", title="Közös filmnézés", icon=":material/group:"),
+    "profiles": st.Page("views/profiles.py", title="Profilok", icon=":material/groups:"),
+    "statistics": st.Page("views/statistics.py", title="Statisztikák", icon=":material/bar_chart:"),
+    "settings": st.Page("views/settings.py", title="Beállítások", icon=":material/settings:"),
 }
 
 # --- Oldalsáv: profilválasztó -------------------------------------------------------

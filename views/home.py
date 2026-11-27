@@ -20,7 +20,7 @@ if profile.n_ratings < 10 and not user.onboarding_completed:
     with st.container(border=True):
         st.markdown("**Kezdjük a gyors betanítással!** Értékelj 10–30 ismert filmet (vagy jelöld, ha nem láttad), "
                     "és a rendszer azonnal megtanulja az ízlésed alapjait.")
-        st.page_link("pages/rate.py", label="Gyors betanítás indítása", icon=":material/star:")
+        st.page_link("views/rate.py", label="Gyors betanítás indítása", icon=":material/star:")
 
 signature = user_cache_signature(user.id)
 cache = st.session_state.get("_home_cache")

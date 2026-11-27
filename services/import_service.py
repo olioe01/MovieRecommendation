@@ -153,6 +153,11 @@ class MovieImportService:
             return
         with self.db.session() as session:
             repo = MovieRepository(session)
+            _keep_alive = repo.preload(  # noqa: F841 - az identity map miatt kell megtartani
+                movie_ids=[d["id"] for d in results],
+                keyword_ids=[k for d in results for k, _ in d.get("keywords", [])],
+                person_ids=[c["person_id"] for d in results for c in d.get("credits", [])],
+                genre_ids=[g for d in results for g, _ in d.get("genres", [])])
             for data in results:
                 if data.get("adult"):
                     continue

@@ -116,6 +116,59 @@ class StatsService:
                              "Becsült fontosság (−1…+1)": round(pref, 2) if pref is not None else None})
         return pd.DataFrame(rows)
 
+    # --- Profilok áttekintése (minden profil együtt) --------------------------------
+    def all_ratings(self) -> pd.DataFrame:
+        """Minden profil minden értékelése egy táblában (szűréshez, kereséshez)."""
+        with self.db.session() as session:
+            pairs = RatingRepository(session).all_with_user_names()
+            favorites = ListRepository(session).pairs_of_type(ListType.FAVORITE.value)
+            rows = []
+            for r, name in pairs:
+                m = r.movie
+                rows.append({
+                    "user_id": r.user_id, "Profil": name, "movie_id": m.id,
+                    "Poszter": m.poster_url("w92"), "Film": m.title, "Eredeti cím": m.original_title or "",
+                    "Év": m.release_year, "Pontszám": r.score,
+                    "Kedvenc": (r.user_id, m.id) in favorites,
+                    "Vélemény": r.review or "",
+                    "Részletes": ", ".join(f"{ASPECT_LABELS.get(k, k)}: {v}" for k, v in (r.aspects or {}).items()),
+                    "Műfajok": ", ".join(m.genre_names), "genre_ids": [g.id for g in m.genres],
+                    "Rendező": ", ".join(p.name for p in m.directors),
+                    "Közösségi": m.vote_average, "Dátum": r.updated_at,
+                })
+        columns = ["user_id", "Profil", "movie_id", "Poszter", "Film", "Eredeti cím", "Év", "Pontszám", "Kedvenc",
+                   "Vélemény", "Részletes", "Műfajok", "genre_ids", "Rendező", "Közösségi", "Dátum"]
+        return pd.DataFrame(rows, columns=columns)
+
+    def profile_summaries(self, ratings: pd.DataFrame | None = None) -> list[dict]:
+        ratings = self.all_ratings() if ratings is None else ratings
+        with self.db.session() as session:
+            from database.repositories import UserRepository
+
+            users = UserRepository(session).all()
+            list_counts = ListRepository(session).counts_by_user()
+        summaries = []
+        for u in users:
+            mine = ratings[ratings["user_id"] == u.id]
+            genre_scores: dict[str, list[float]] = defaultdict(list)
+            for genres, score in zip(mine["Műfajok"], mine["Pontszám"]):
+                for g in filter(None, (x.strip() for x in genres.split(","))):
+                    genre_scores[g].append(score)
+            top_genres = sorted(((g, float(np.mean(s)), len(s)) for g, s in genre_scores.items() if len(s) >= 2),
+                                key=lambda x: (-x[1], -x[2]))[:3]
+            best = mine.sort_values(["Pontszám", "Dátum"], ascending=False).head(5)
+            summaries.append({
+                "id": u.id, "name": u.name, "created_at": u.created_at,
+                "rated": len(mine), "mean": float(mine["Pontszám"].mean()) if len(mine) else None,
+                "favorites": list_counts.get((u.id, ListType.FAVORITE.value), 0),
+                "watchlist": list_counts.get((u.id, ListType.WATCHLIST.value), 0),
+                "reviews": int((mine["Vélemény"] != "").sum()),
+                "last_activity": mine["Dátum"].max() if len(mine) else None,
+                "top_genres": top_genres,
+                "best": list(zip(best["Film"], best["Pontszám"])),
+            })
+        return summaries
+
     def _profile(self, user_id: int):
         try:
             return self.recommendations.profile(user_id)

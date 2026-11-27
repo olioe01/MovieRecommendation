@@ -205,6 +205,17 @@ class MovieRepository:
             movie.genres = GenreRepository(self.session).by_ids(data["genre_ids"])
         return movie, created
 
+    def preload(self, movie_ids=(), keyword_ids=(), person_ids=(), genre_ids=()) -> list:
+        """Kötegelt előbetöltés a session identity mapjébe: utána a ``session.get`` nem fordul
+        az adatbázishoz (távoli adatbázisnál ez nagyságrendekkel gyorsabb import).
+        A visszaadott listát a hívónak meg kell tartania (az identity map gyenge referenciát tart)."""
+        loaded: list = []
+        for model, ids in ((Movie, movie_ids), (Keyword, keyword_ids), (Person, person_ids), (Genre, genre_ids)):
+            ids = list(set(ids))
+            for start in range(0, len(ids), 1000):
+                loaded.extend(self.session.scalars(select(model).where(model.id.in_(ids[start:start + 1000]))))
+        return loaded
+
     def save_details(self, data: dict) -> Movie:
         movie = self.session.get(Movie, data["id"])
         if movie is None:
@@ -318,6 +329,12 @@ class RatingRepository:
     def movie_ids(self, user_id: int) -> set[int]:
         return set(self.session.scalars(select(Rating.movie_id).where(Rating.user_id == user_id)))
 
+    def all_with_user_names(self) -> list[tuple[Rating, str]]:
+        """Minden profil minden értékelése a profil nevével (egyetlen lekérdezés)."""
+        rows = self.session.execute(select(Rating, User.name).join(User, User.id == Rating.user_id)
+                                    .order_by(Rating.updated_at.desc()))
+        return [(rating, name) for rating, name in rows]
+
     def signature(self, user_id: int) -> tuple[int, str]:
         row = self.session.execute(
             select(func.count(Rating.id), func.max(Rating.updated_at)).where(Rating.user_id == user_id)
@@ -356,6 +373,16 @@ class ListRepository:
             select(UserMovieEntry)
             .where(UserMovieEntry.user_id == user_id, UserMovieEntry.list_type == list_type)
             .order_by(UserMovieEntry.created_at.desc())))
+
+    def pairs_of_type(self, list_type: str) -> set[tuple[int, int]]:
+        """(user_id, movie_id) párok az összes profilra."""
+        return {(u, m) for u, m in self.session.execute(
+            select(UserMovieEntry.user_id, UserMovieEntry.movie_id).where(UserMovieEntry.list_type == list_type))}
+
+    def counts_by_user(self) -> dict[tuple[int, str], int]:
+        rows = self.session.execute(select(UserMovieEntry.user_id, UserMovieEntry.list_type, func.count())
+                                    .group_by(UserMovieEntry.user_id, UserMovieEntry.list_type))
+        return {(u, t): n for u, t, n in rows}
 
     def all_for_user(self, user_id: int) -> list[UserMovieEntry]:
         return list(self.session.scalars(select(UserMovieEntry).where(UserMovieEntry.user_id == user_id)))

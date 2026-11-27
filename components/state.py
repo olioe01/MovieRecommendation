@@ -22,7 +22,17 @@ def require_user():
     user_id = current_user_id()
     user = container.users.get_user(user_id) if user_id else None
     if user is None:
-        st.info("Válassz vagy hozz létre egy profilt a bal oldali sávban.")
+        unconfigured = (not container.online and container.db.is_sqlite
+                        and container.movies.counts()["total"] == 0)
+        if unconfigured:
+            from components.setup_wizard import render_connection_forms
+
+            st.markdown("## Üdv a Filmajánlóban!")
+            st.write("Egy dolgot kell beállítani, utána a bal oldali sávban létrehozhatod (vagy kiválaszthatod) "
+                     "a profilodat.")
+            render_connection_forms()
+        else:
+            st.info("Válassz vagy hozz létre egy profilt a bal oldali sávban.")
         st.stop()
     return user
 
@@ -32,14 +42,20 @@ def require_catalog() -> None:
     container = get_container()
     if container.recommendations.catalog_size() > 0:
         return
+    from components.setup_wizard import render_connection_forms, render_first_import
+
     counts = container.movies.counts()
-    st.warning("Még nincs ajánlásra kész film az adatbázisban.")
+    st.markdown("### Még nincsenek filmek")
     if counts["detailed"] > 0:
-        st.write(f"{counts['detailed']} film adatai megvannak, de az embeddingek még nem készültek el.")
-    elif not container.online:
-        st.write("Állítsd be a `TMDB_API_KEY` (vagy `TMDB_READ_TOKEN`) környezeti változót a `.env` fájlban, "
-                 "majd indítsd újra az alkalmazást – vagy importálj egy korábban exportált katalógust.")
-    st.page_link("pages/settings.py", label="Beállítások → Filmadatbázis", icon=":material/settings:")
+        st.write(f"{counts['detailed']} film adatai megvannak, már csak az ajánláshoz szükséges vektorok hiányoznak.")
+        if st.button("Vektorok elkészítése", type="primary"):
+            bar = st.progress(0.0, text="MI-modell betöltése…")
+            container.embeddings.generate_missing(progress=lambda d, t: bar.progress(d / max(t, 1), text=f"{d}/{t}"))
+            st.rerun()
+    elif container.online:
+        render_first_import()
+    else:
+        render_connection_forms()
     st.stop()
 
 

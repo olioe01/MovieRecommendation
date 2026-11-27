@@ -69,10 +69,14 @@ with tabs[2]:
     k[1].metric("Részletes adattal", counts["detailed"])
     k[2].metric("Embeddinggel", counts["embedded"])
     k[3].metric("Műfajok", counts["genres"])
+    with st.expander("Kapcsolatok: közös adatbázis és TMDB-kulcs", expanded=not c.online,
+                     icon=":material/link:"):
+        from components.setup_wizard import render_connection_forms
+
+        render_connection_forms()
     if not c.online:
-        st.warning("Nincs TMDB API-kulcs. Másold a `.env.example` fájlt `.env` néven, add meg a `TMDB_API_KEY` "
-                   "(v3) vagy `TMDB_READ_TOKEN` (v4) értékét, majd indítsd újra az alkalmazást. Ingyenes kulcs: "
-                   "themoviedb.org → Beállítások → API.")
+        st.info("TMDB-kulcs nélkül új filmeket nem lehet letölteni (közös adatbázissal a meglévők így is "
+                "használhatók).")
     else:
         st.markdown("A lista oldalanként 20 filmet tartalmaz. Az import **folytatható**: a következő futás onnan "
                     "indul, ahol az előző abbahagyta. Meglévő filmek nem duplikálódnak, a részletes adatokat "
