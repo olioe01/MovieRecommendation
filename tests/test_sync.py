@@ -109,3 +109,16 @@ def test_older_version_falls_back_to_local(tmp_path, monkeypatch):
     assert status.mode == "outdated" and status.shared_version == "999.0.0"
     assert db.url == sync.local_database_url(settings)
     db.dispose()
+
+
+def test_env_settings_from_database(container, monkeypatch):
+    monkeypatch.delenv("PROFILE_CLAIMS", raising=False)
+    monkeypatch.setenv("MAIL_FROM", "mar@beallitva.hu")
+    sync.set_meta(container.db, "env:PROFILE_CLAIMS", "tohai:a@b.hu")
+    sync.set_meta(container.db, "env:MAIL_FROM", "felulirna@b.hu")
+    sync.set_meta(container.db, "env:DATABASE_URL", "postgresql://tilos")   # nem engedélyezett kulcs
+    applied = sync.apply_env_from_db(container.db)
+    import os
+    assert applied == ["PROFILE_CLAIMS"] and os.environ["PROFILE_CLAIMS"] == "tohai:a@b.hu"
+    assert os.environ["MAIL_FROM"] == "mar@beallitva.hu"
+    monkeypatch.delenv("PROFILE_CLAIMS")

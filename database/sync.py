@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
@@ -67,6 +68,25 @@ def set_meta(db: Database, key: str, value: str) -> None:
             return
         except IntegrityError:
             continue
+
+
+ENV_PREFIX = "env:"
+# Az adatbázisban tárolható beállítások (a weboldal e-mail-küldése és profil-hozzárendelése).
+DB_ENV_KEYS = {"PROFILE_CLAIMS", "MAIL_FROM", "MAIL_FROM_NAME", "SMTP_HOST", "SMTP_PORT", "SMTP_USER",
+               "SMTP_PASSWORD", "BREVO_API_KEY"}
+
+
+def apply_env_from_db(db: Database) -> list[str]:
+    """Az ``env:``-kulcsú beállításokat környezeti változóként érvényesíti (ha nincs már megadva)."""
+    applied = []
+    with db.engine.connect() as conn:
+        rows = conn.execute(select(_META.c.key, _META.c.value).where(_META.c.key.like(f"{ENV_PREFIX}%"))).all()
+    for key, value in rows:
+        name = key[len(ENV_PREFIX):]
+        if name in DB_ENV_KEYS and value and not (os.getenv(name) or "").strip():
+            os.environ[name] = value
+            applied.append(name)
+    return applied
 
 
 def _sync_marker_key(target: Database) -> str:

@@ -8,7 +8,7 @@ from typing import Optional
 from ai.embeddings import Encoder, EmbeddingService, SentenceTransformerEncoder
 from config import Settings, get_settings, setup_logging
 from database.connection import Database
-from database.sync import SyncStatus, open_database
+from database.sync import SyncStatus, apply_env_from_db, open_database
 from services.auth_service import AuthService
 from services.export_service import ExportService
 from services.import_service import MovieImportService
@@ -50,6 +50,10 @@ def build_container(settings: Optional[Settings] = None, encoder: Optional[Encod
         setup_logging(settings)
     settings.ensure_directories()
     db, sync = open_database(settings)   # közös adatbázis + automatikus szinkron, vagy helyi SQLite
+    try:  # a weboldal e-mail- és profilbeállításai a közös adatbázisból is jöhetnek
+        apply_env_from_db(db)
+    except Exception:  # noqa: BLE001
+        logger.warning("Az adatbázisban tárolt beállítások nem olvashatók.")
 
     if tmdb_client is None and settings.has_tmdb_credentials:
         tmdb_client = TMDBClient(api_key=settings.tmdb_api_key, read_token=settings.tmdb_read_token,
