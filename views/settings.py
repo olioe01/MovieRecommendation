@@ -240,7 +240,13 @@ with tabs[5]:
 # --- Rendszer ------------------------------------------------------------------------
 with tabs[6]:
     s = c.settings
+    from core.version import APP_VERSION
+
     st.json({
+        "Programverzió": APP_VERSION,
+        "Szinkron állapota": {"local": "csak helyi", "shared": "szinkronizálva", "outdated":
+                              f"helyi (a közös adatbázist v{c.sync.shared_version} használja)",
+                              "offline": "helyi (nincs kapcsolat)"}[c.sync.mode],
         "Adatbázis": c.db.display_url,
         "Közös (szinkronizált) adatbázis": not c.db.is_sqlite, "Adatkönyvtár": str(s.data_dir), "TMDB elérhető": c.online,
         "TMDB nyelv": s.tmdb_language, "TMDB kérés/mp": s.tmdb_requests_per_second,

@@ -60,11 +60,20 @@ def _m004_model_blob(conn: Connection) -> None:
     _add_column_if_missing(conn, "trained_models", "model_blob", blob_type)
 
 
+def _m005_app_meta(conn: Connection) -> None:
+    # A közös adatbázis itt tárolja, melyik programverzió használja (szinkron csak azonos verzióval).
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS app_meta ("
+        "key VARCHAR(100) PRIMARY KEY, value TEXT, updated_at TIMESTAMP)"
+    ))
+
+
 MIGRATIONS: list[Migration] = [
     Migration(1, "Kezdeti séma", _m001_initial),
     Migration(2, "Teljesítmény-indexek", _m002_indexes),
     Migration(3, "Értékelés forrása, ajánlási modell típusa", _m003_rating_source),
     Migration(4, "Betanított modell tárolása az adatbázisban", _m004_model_blob),
+    Migration(5, "Programverzió és szinkronállapot tárolása", _m005_app_meta),
 ]
 
 

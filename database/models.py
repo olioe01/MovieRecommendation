@@ -56,6 +56,16 @@ class SchemaVersion(Base):
     applied_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class AppMeta(Base):
+    """Kulcs–érték beállítások (pl. a közös adatbázist használó programverzió)."""
+
+    __tablename__ = "app_meta"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[Optional[str]] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class Genre(Base):
     __tablename__ = "genres"
 

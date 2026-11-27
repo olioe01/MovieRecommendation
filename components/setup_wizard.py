@@ -53,7 +53,8 @@ def render_connection_forms(expanded: bool = True) -> None:
     col_a, col_b = st.columns(2)
     with col_a.container(border=True):
         st.markdown("**A) Közös adatbázis** – ha kaptál címet valakitől. Rögtön látod a filmeket, profilokat "
-                    "és értékeléseket, és amit itt csinálsz, az nála is megjelenik.")
+                    "és értékeléseket, és amit itt csinálsz, az nála is megjelenik. Az ezen a gépen eddig létrehozott "
+                    "profilok és értékelések automatikusan átkerülnek.")
         with st.form("wizard_db", border=False):
             url = st.text_input("Közös adatbázis címe", type="password",
                                 placeholder="postgresql://…neon.tech/neondb?sslmode=require")
@@ -70,7 +71,7 @@ def render_connection_forms(expanded: bool = True) -> None:
                         else:
                             _apply({"DATABASE_URL": url})
                             flash(f"Csatlakozva a közös adatbázishoz: {info['movies']} film, "
-                                  f"{info['users']} profil.", "🔗")
+                                  f"{info['users']} profil. Ugyanezt a címet add meg a másik gépen is.", "🔗")
                             st.rerun()
     with col_b.container(border=True):
         st.markdown("**B) Saját filmadatbázis** – ingyenes TMDB-kulccsal "

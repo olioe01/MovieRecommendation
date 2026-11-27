@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from ai.embeddings import Encoder, EmbeddingService, SentenceTransformerEncoder
 from config import Settings, get_settings, setup_logging
 from database.connection import Database
+from database.sync import SyncStatus, open_database
 from services.export_service import ExportService
 from services.import_service import MovieImportService
 from services.movie_service import MovieService
@@ -33,6 +34,7 @@ class ServiceContainer:
     recommendations: RecommendationService
     stats: StatsService
     exports: ExportService
+    sync: SyncStatus = field(default_factory=lambda: SyncStatus("local"))
 
     @property
     def online(self) -> bool:
@@ -45,8 +47,7 @@ def build_container(settings: Optional[Settings] = None, encoder: Optional[Encod
     if configure_logging:
         setup_logging(settings)
     settings.ensure_directories()
-    db = Database(settings.database_url)
-    db.init()
+    db, sync = open_database(settings)   # közös adatbázis + automatikus szinkron, vagy helyi SQLite
 
     if tmdb_client is None and settings.has_tmdb_credentials:
         tmdb_client = TMDBClient(api_key=settings.tmdb_api_key, read_token=settings.tmdb_read_token,
@@ -64,5 +65,5 @@ def build_container(settings: Optional[Settings] = None, encoder: Optional[Encod
         settings=settings, db=db, tmdb=tmdb_client, importer=importer,
         movies=MovieService(db, importer), users=users, ratings=ratings, embeddings=embeddings,
         recommendations=recommendations, stats=StatsService(db, recommendations),
-        exports=ExportService(db, ratings, users, importer),
+        exports=ExportService(db, ratings, users, importer), sync=sync,
     )

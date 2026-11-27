@@ -13,6 +13,52 @@ def get_container() -> ServiceContainer:
     return build_container()
 
 
+def check_sync() -> None:
+    """Futás közben is figyeli a közös adatbázist: ha egy másik gépen újabb verzió kezdte
+    használni, vagy (helyi módban) újra elérhető lett, újraépíti a kapcsolatot."""
+    container = get_container()
+    status = container.sync
+    if not status.configured or status.mode == "outdated":
+        return
+    import time
+
+    now = time.monotonic()
+    if now - st.session_state.get("_sync_checked", 0.0) < 60:
+        return
+    st.session_state["_sync_checked"] = now
+    from core.version import APP_VERSION, parse_version
+    from database.sync import shared_reachable, shared_version_now
+
+    try:
+        if status.mode == "shared":
+            reconnect = parse_version(shared_version_now(container.db)) > parse_version(APP_VERSION)
+        else:
+            reconnect = shared_reachable(container.settings.database_url)
+    except Exception:  # noqa: BLE001 - átmeneti hálózati hiba: a következő ellenőrzésnél újrapróbáljuk
+        reconnect = False
+    if reconnect:
+        st.cache_resource.clear()
+        st.rerun()
+
+
+def render_sync_status() -> None:
+    status = get_container().sync
+    if status.mode == "shared":
+        st.caption(":material/cloud_done: Szinkronizálva a közös adatbázissal")
+        if status.merged and any(status.merged.values()) and not st.session_state.get("_merge_shown"):
+            st.session_state["_merge_shown"] = True
+            n = status.merged
+            st.toast(f"Helyi adatok átvive: {n.get('users', 0)} új profil, {n.get('ratings', 0)} értékelés, "
+                     f"{n.get('user_movie_entries', 0)} listaelem, {n.get('movies', 0)} film.", icon="🔗")
+    elif status.mode == "outdated":
+        st.warning(f"Egy másik gépen újabb verzió (v{status.shared_version}) fut. Frissítsd a programot; "
+                   "addig itt helyben mentek a változások, frissítés után maguktól átkerülnek.",
+                   icon=":material/system_update:")
+    elif status.mode == "offline":
+        st.caption(":material/cloud_off: Nincs kapcsolat a közös adatbázissal – helyben mentünk, "
+                   "a kapcsolat visszatérése után automatikusan átkerül.")
+
+
 def current_user_id() -> Optional[int]:
     return st.session_state.get("user_id")
 
@@ -22,7 +68,7 @@ def require_user():
     user_id = current_user_id()
     user = container.users.get_user(user_id) if user_id else None
     if user is None:
-        unconfigured = (not container.online and container.db.is_sqlite
+        unconfigured = (not container.online and container.db.is_sqlite and not container.sync.configured
                         and container.movies.counts()["total"] == 0)
         if unconfigured:
             from components.setup_wizard import render_connection_forms

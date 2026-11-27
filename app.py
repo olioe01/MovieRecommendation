@@ -16,12 +16,15 @@ import streamlit as st  # noqa: E402
 st.set_page_config(page_title="Filmajánló", page_icon="🎬", layout="wide", initial_sidebar_state="expanded")
 
 from components.dialogs import render_pending_dialog  # noqa: E402
-from components.state import get_container, show_flashes  # noqa: E402
+from components.state import check_sync, get_container, render_sync_status, show_flashes  # noqa: E402
+from core.version import APP_VERSION  # noqa: E402
 from components.styles import inject_css  # noqa: E402
 from services.user_service import UserServiceError  # noqa: E402
 
 inject_css()
 container = get_container()
+check_sync()
+st.markdown(f"<div class='app-version'>v{APP_VERSION}</div>", unsafe_allow_html=True)
 
 PAGES = {
     "home": st.Page("views/home.py", title="Főoldal", icon=":material/home:", default=True),
@@ -64,6 +67,7 @@ with st.sidebar:
     counts = container.movies.counts()
     st.caption(f"{counts['total']} film · {counts['embedded']} ajánlásra kész"
                + ("" if container.online else " · offline (nincs TMDB-kulcs)"))
+    render_sync_status()
 
 navigation = st.navigation(list(PAGES.values()))
 

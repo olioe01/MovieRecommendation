@@ -52,6 +52,9 @@ class Database:
         if not url.startswith("sqlite"):
             # Távoli adatbázis: megszakadt kapcsolatok automatikus újranyitása.
             kwargs.update(pool_pre_ping=True, pool_recycle=300, pool_size=5, max_overflow=5)
+            if url.startswith("postgresql+psycopg"):
+                # Internet nélkül ne várjon percekig: gyorsan helyi módra váltunk.
+                kwargs["connect_args"] = {"connect_timeout": 10}
         if url.startswith("sqlite"):
             kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
             if url in ("sqlite://", "sqlite:///:memory:"):

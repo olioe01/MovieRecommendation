@@ -65,6 +65,8 @@ div[class*="st-key-hrow_"] [data-testid="stHorizontalBlock"]::-webkit-scrollbar-
 .stButton button {{ border-radius: 4px; }}
 div[data-testid="stPopover"] button {{ width: 100%; }}
 .member-line {{ font-size: .86rem; margin: .1rem 0; }}
+.app-version {{ position: fixed; right: 10px; bottom: 6px; z-index: 999990; pointer-events: none;
+  color: var(--muted); opacity: .6; font-size: .68rem; letter-spacing: .03em; }}
 
 @media (max-width: 640px) {{
   div[class*="st-key-hrow_"] [data-testid="stColumn"] {{ flex: 0 0 140px !important; min-width: 140px !important; width: 140px !important; }}

@@ -96,7 +96,7 @@ python cli.py refresh --days 30 --limit 2000           # régi adatlapok frissí
 python cli.py evaluate --user Anna                     # reprodukálható kiértékelés (JSON)
 python cli.py train --user Anna
 python cli.py status
-python cli.py copy-db --target "postgresql://..."   # helyi adatok átmásolása közös adatbázisba
+python cli.py copy-db --target "postgresql://..."   # teljes másolás üres adatbázisba (a felületen nem kell, ott automatikus)
 ```
 
 ## Közös adatbázis több géphez (automatikus szinkron)
@@ -114,19 +114,29 @@ Nincs külön szinkronizálás: mindenki ugyanabba az adatbázisba dolgozik.
    *Connection string* mezőből másold ki a címet. Ilyesmi lesz:
    `postgresql://felhasznalo:jelszo@ep-xxx.eu-central-1.aws.neon.tech/neondb?sslmode=require`
    (A Supabase vagy bármely más PostgreSQL 13+ is megfelel.)
-2. A mostani helyi adatok átmásolása (csak üres céladatbázisba másol, a helyi fájl változatlan marad):
-   ```bash
-   python cli.py copy-db --target "postgresql://...a te címed..."
-   ```
-3. A `.env` fájlba írd be: `DATABASE_URL=postgresql://...a te címed...`, majd indítsd újra az alkalmazást.
-   A *Beállítások → Rendszer* fülön a „Közös (szinkronizált) adatbázis: true” jelzi, hogy működik.
+2. **Mindkét gépen** a programban: *Beállítások → Filmadatbázis → Kapcsolatok → Közös adatbázis*,
+   illeszd be a címet, és nyomd meg a *Csatlakozás* gombot.
+
+Ennyi. A gépen addig helyben létrehozott profilok, értékelések, listák és filmek **automatikusan
+átkerülnek** a közös adatbázisba (a profilok név szerint párosulnak, ugyanarra a filmre a frissebb
+értékelés nyer, semmi nem törlődik). A bal oldali sávban a „Szinkronizálva a közös adatbázissal”
+felirat jelzi, hogy működik.
+
+### Automatikus szinkron és verziók
+
+* A program verziója a jobb alsó sarokban látszik (a `VERSION` fájlból).
+* Szinkron csak **azonos verziójú** programok között történik. Ha a közös adatbázist már egy újabb
+  verzió használja, a régebbi program figyelmeztet, és addig helyben ment. Frissítés után (futtasd
+  újra a telepítő parancsot) ezek a változások a következő indításkor maguktól átkerülnek.
+* Internetkapcsolat nélkül a program szintén helyben ment, és a kapcsolat visszatérése után
+  automatikusan visszaáll a közös adatbázisra, a közben keletkezett adatokat is átviszi.
+* Fejlesztőknek: kiadáskor a `VERSION` fájlban növeld a verziószámot.
 
 ### Másik gépen
 
-Telepítsd a programot (lásd fent), és a `.env` fájlba írd be **ugyanazt** a `DATABASE_URL`-t
-(és ha új filmeket is szeretnél letölteni, a TMDB-kulcsot). Import és embedding-generálás nem kell:
-minden adat már a közös adatbázisban van. Az embeddingmodell az első szöveges/hangulati kérésnél
-egyszer letöltődik.
+Telepítsd a programot (lásd fent), és add meg **ugyanazt** a címet (lásd fent, 2. lépés). Import és
+embedding-generálás nem kell: minden adat már a közös adatbázisban van. Az embeddingmodell az első
+szöveges/hangulati kérésnél egyszer letöltődik.
 
 ### Fontos tudnivalók
 
