@@ -110,10 +110,28 @@ class MovieCredit(Base):
     person: Mapped[Person] = relationship(lazy="joined")
 
 
+MEDIA_MOVIE = "movie"
+MEDIA_TV = "tv"
+
+
+def tv_key(tmdb_tv_id: int) -> int:
+    """A sorozatok a ``movies`` táblában negatív azonosítóval szerepelnek (a TMDB film- és
+    sorozat-azonosítói ütközhetnek): sorozat #1399 → -1399."""
+    return -abs(int(tmdb_tv_id))
+
+
+def is_tv_id(movie_id: int) -> bool:
+    return int(movie_id) < 0
+
+
 class Movie(Base):
+    """Film vagy sorozat (``media_type``). Sorozatnál az ``id`` negatív (lásd ``tv_key``),
+    a ``release_date`` az első rész vetítési dátuma, a ``runtime`` egy rész hossza."""
+
     __tablename__ = "movies"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)  # TMDB movie id
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)  # TMDB movie id (sorozatnál -tv_id)
+    media_type: Mapped[str] = mapped_column(String(10), default=MEDIA_MOVIE, index=True)
     title: Mapped[str] = mapped_column(String(500))              # magyar (lokalizált) cím
     title_en: Mapped[Optional[str]] = mapped_column(String(500))
     original_title: Mapped[Optional[str]] = mapped_column(String(500))
@@ -131,6 +149,13 @@ class Movie(Base):
     original_language: Mapped[Optional[str]] = mapped_column(String(10))
     imdb_id: Mapped[Optional[str]] = mapped_column(String(20))
     adult: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    # Csak sorozatoknál
+    number_of_seasons: Mapped[Optional[int]] = mapped_column(Integer)
+    number_of_episodes: Mapped[Optional[int]] = mapped_column(Integer)
+    series_status: Mapped[Optional[str]] = mapped_column(String(30))   # Returning Series | Ended | Canceled …
+    last_air_date: Mapped[Optional[str]] = mapped_column(String(10))
+    episodes_fetched_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
     details_fetched: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     details_fetched_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
@@ -150,6 +175,23 @@ class Movie(Base):
     )
 
     # --- Kényelmi tulajdonságok ---------------------------------------
+    @property
+    def is_tv(self) -> bool:
+        return self.media_type == MEDIA_TV or (self.id is not None and self.id < 0)
+
+    @property
+    def tmdb_id(self) -> int:
+        return abs(self.id)
+
+    @property
+    def kind_label(self) -> str:
+        return "sorozat" if self.is_tv else "film"
+
+    @property
+    def end_year(self) -> Optional[int]:
+        d = self.last_air_date
+        return int(d[:4]) if d and d[:4].isdigit() else None
+
     @property
     def directors(self) -> list[Person]:
         return [c.person for c in self.credits if c.role == "director"]
@@ -265,6 +307,42 @@ class UserMovieEntry(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     movie: Mapped[Movie] = relationship(lazy="joined")
+
+
+class Episode(Base):
+    """Egy sorozat egy része (TMDB-évadadatokból, igény szerint letöltve)."""
+
+    __tablename__ = "episodes"
+    __table_args__ = (
+        UniqueConstraint("series_id", "season_number", "episode_number", name="uq_episode"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    series_id: Mapped[int] = mapped_column(ForeignKey("movies.id", ondelete="CASCADE"), index=True)
+    season_number: Mapped[int] = mapped_column(Integer)
+    episode_number: Mapped[int] = mapped_column(Integer)
+    name: Mapped[Optional[str]] = mapped_column(String(500))
+    air_date: Mapped[Optional[str]] = mapped_column(String(10))
+    runtime: Mapped[Optional[int]] = mapped_column(Integer)
+    vote_average: Mapped[Optional[float]] = mapped_column(Float)
+    vote_count: Mapped[Optional[int]] = mapped_column(Integer)
+
+
+class EpisodeProgress(Base):
+    """Melyik részt nézte meg a felhasználó (a rész nem értékelhető, csak a teljes sorozat)."""
+
+    __tablename__ = "episode_progress"
+    __table_args__ = (
+        UniqueConstraint("user_id", "series_id", "season_number", "episode_number", name="uq_episode_progress"),
+        Index("ix_progress_user_series", "user_id", "series_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    series_id: Mapped[int] = mapped_column(ForeignKey("movies.id", ondelete="CASCADE"))
+    season_number: Mapped[int] = mapped_column(Integer)
+    episode_number: Mapped[int] = mapped_column(Integer)
+    watched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class GenrePreference(Base):

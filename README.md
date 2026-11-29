@@ -10,6 +10,7 @@ első letöltése (Hugging Face) használ. GPU nem kell.
 | Terület | Mit tud |
 |---|---|
 | Filmadatbázis | TMDB-ből kötegelt, **folytatható** import (több ezer film), duplikációmentes upsert, csak a hiányzó adatlapok letöltése, régi adatok frissítése, rate limit kezelése (429 + `Retry-After`), párhuzamos letöltés |
+| Sorozatok | Sorozatok is (TMDB, külön importforrások), az ajánlásnál választható: **film, sorozat vagy mindkettő**, és hogy **mely adataidból** tanuljon (filmes, sorozatos vagy mindkettő). Csak a teljes sorozat értékelhető; a **részek pipálhatók** évadonként/részenként vagy „idáig jutottam” módon, értékelés szerint színezett évad×rész hőtérképpel, és a megnézett részek aránya az ajánlót is tanítja |
 | Profilok | Több független profil: értékelések, kedvencek, megnézendők, megnézett filmek, elutasított ajánlások, kedvelt/nem kedvelt műfajok, vélemények, korábbi ajánlások |
 | Értékelés | 1–10-es összpontszám + 12 opcionális szempont (történet, plot twist, romantika, humor, elvontság, pszichológiai mélység, izgalom, érzelmi hatás, karakterfejlődés, atmoszféra, befejezés, eredetiség) + rövid vélemény |
 | Ajánló | Sentence Transformers (`all-MiniLM-L6-v2`) embeddingek, súlyozott pozitív és negatív ízlésprofil, koszinusz-hasonlóság, kNN-alapú várható értékelés, műfaj-/rendező-/színész-/kulcsszó-affinitás, közösségi minőség, visszajelzések, MMR-diverzifikáció |
@@ -90,6 +91,7 @@ streamlit run app.py
 ```bash
 python cli.py import --source most_voted --pages 150   # Ctrl+C: szabályos leállás, később folytatható
 python cli.py import --source top_rated --pages 100
+python cli.py import --source tv_most_voted --pages 50 # sorozatok (tv_popular, tv_top_rated is van)
 python cli.py details                                  # hiányzó adatlapok
 python cli.py embeddings                               # hiányzó embeddingek
 python cli.py refresh --days 30 --limit 2000           # régi adatlapok frissítése
@@ -279,6 +281,27 @@ súlyozott átlagos elégedettség
   (alapból 2%) arányban jobb az alapmodellnél. Egyébként marad az alapmodell. A modellek a
   `data/models/` mappába kerülnek, a metrikák pedig a `trained_models` táblába.
 
+## Sorozatok
+
+* **Tárolás:** a sorozatok ugyanabban a `movies` táblában vannak, mint a filmek, `media_type = "tv"`
+  jelöléssel és **negatív azonosítóval** (TMDB-sorozat #1399 → `-1399`), mert a TMDB film- és
+  sorozatazonosítói ütközhetnek. Így az értékelés, a listák, az embedding, a szinkron és az ajánló
+  változtatás nélkül működik rájuk is.
+* **Műfajok:** a csak sorozatoknál létező összevont TMDB-műfajok a filmes megfelelőikre képződnek
+  („Action & Adventure” → Akció + Kaland, „Sci-Fi & Fantasy” → Sci-Fi + Fantasy, „War & Politics” →
+  Háborús), így a kedvelt műfajok és az affinitások közösek.
+* **Részek:** az `episodes` tábla évadonként, a rész TMDB-értékelésével; csak akkor töltődik le, amikor
+  először megnyitod a sorozat részeit (futó sorozatnál naponta frissül). A különkiadások (0. évad)
+  kimaradnak.
+* **Haladás:** az `episode_progress` tábla a megnézett részeket tárolja profilonként. Részt **nem
+  lehet értékelni**, csak a teljes sorozatot. Ha minden megjelent részt láttál, a sorozat a
+  „Megnézett” listára kerül.
+* **Ajánló:** a megnézett részek aránya implicit pozitív jel (súly: 0,3 + 1,2 × arány), az elkezdett
+  sorozatot nem ajánlja újra. A közösségi minőséget (Bayes-i súlyozott értékelés) a filmekre és a
+  sorozatokra külön számolja, mert a sorozatok jóval kevesebb szavazatot kapnak. A „Hasonlók” filmhez
+  filmet, sorozathoz sorozatot ad. Az adatforrás-választásnál („csak sorozatos adataimból”) a profil
+  csak a sorozatos jelzésekből épül, de a már látott filmeket ekkor sem ajánlja.
+
 ## Architektúra
 
 ```text
@@ -301,6 +324,7 @@ MovieRecommender/
 │   ├── movie_service.py      # keresés, cold start válogatás
 │   ├── user_service.py       # profilok, listák, műfajok
 │   ├── rating_service.py     # értékelések
+│   ├── series_service.py     # sorozatrészek, nézési haladás
 │   ├── recommendation_service.py  # MI-modulok összefogása, gyorsítótárak
 │   ├── stats_service.py      # statisztikák
 │   └── export_service.py     # CSV/JSON import-export

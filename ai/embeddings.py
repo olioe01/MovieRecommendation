@@ -102,6 +102,8 @@ def build_movie_text(movie) -> str:
     keywords = ", ".join(k.name for k in movie.keywords[:25])
     overview = movie.overview_en or movie.overview or ""
     parts = [f"Title: {title}."]
+    if getattr(movie, "media_type", "movie") == "tv":  # a filmek szövege (és embeddingje) változatlan marad
+        parts.append("TV series.")
     if genres:
         parts.append(f"Genres: {genres}.")
     if keywords:

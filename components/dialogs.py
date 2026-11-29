@@ -20,8 +20,11 @@ def rating_form(movie_id: int, key: str, on_saved=None) -> None:
         return
     existing = c.ratings.get_rating(user_id, movie_id)
     statuses = c.users.statuses(user_id, movie_id)
+    if movie.is_tv:
+        st.caption("A teljes sorozatot értékeled – részenként nem lehet. Hogy hol tartasz, azt a "
+                   "**Részek** alatt pipálhatod.")
     with st.form(f"rating_form_{key}", border=False):
-        score = st.slider("Összesített értékelés", 1, 10, value=int(round(existing.score)) if existing else 7,
+        score = st.slider("A sorozat összesített értékelése" if movie.is_tv else "Összesített értékelés", 1, 10, value=int(round(existing.score)) if existing else 7,
                           help="1 = egyáltalán nem tetszett, 10 = kiemelkedő")
         aspects_old = existing.aspects if existing else {}
         aspects: dict[str, int | None] = {}
@@ -56,7 +59,7 @@ def rating_form(movie_id: int, key: str, on_saved=None) -> None:
         st.rerun()
 
 
-@st.dialog("Film értékelése", width="large")
+@st.dialog("Értékelés", width="large")
 def rating_dialog(movie_id: int) -> None:
     movie = get_container().movies.get_movie(movie_id)
     left, right = st.columns([1, 3])
@@ -67,7 +70,7 @@ def rating_dialog(movie_id: int) -> None:
     rating_form(movie_id, key=f"dlg_{movie_id}")
 
 
-@st.dialog("Film részletei", width="large")
+@st.dialog("Részletek", width="large")
 def details_dialog(movie_id: int) -> None:
     c = get_container()
     movie = c.movies.get_movie(movie_id, fetch_if_missing=c.online)
@@ -87,8 +90,15 @@ def details_dialog(movie_id: int) -> None:
         st.write(short_overview(movie.overview, 600))
         if movie.vote_average:
             st.write(f"**Közösségi értékelés (TMDB):** ★ {movie.vote_average:.1f} ({movie.vote_count or 0} szavazat)")
+        if movie.is_tv:
+            bits = [f"{movie.number_of_seasons} évad" if movie.number_of_seasons else None,
+                    f"{movie.number_of_episodes} rész" if movie.number_of_episodes else None,
+                    {"Returning Series": "még fut", "Ended": "befejeződött", "Canceled": "elkaszálták",
+                     "In Production": "gyártás alatt", "Planned": "tervezett"}.get(movie.series_status or "",
+                                                                                movie.series_status)]
+            st.write("**Sorozat:** " + " · ".join(b for b in bits if b))
         if movie.directors:
-            st.write("**Rendező:** " + ", ".join(p.name for p in movie.directors))
+            st.write(("**Alkotó:** " if movie.is_tv else "**Rendező:** ") + ", ".join(p.name for p in movie.directors))
         if movie.cast:
             st.write("**Szereplők:** " + ", ".join(p.name for p in movie.cast[:8]))
         people = (movie.directors + movie.cast)[:7]
@@ -104,7 +114,8 @@ def details_dialog(movie_id: int) -> None:
         if movie.keywords:
             st.caption("TMDB-kulcsszavak: " + ", ".join(movie.keyword_names[:15]))
         if movie.original_language:
-            st.caption(f"Eredeti nyelv: {movie.original_language} · TMDB-azonosító: {movie.id}")
+            st.caption(f"Eredeti nyelv: {movie.original_language} · TMDB-azonosító: "
+                       f"{'tv/' if movie.is_tv else ''}{movie.tmdb_id}")
         user_id = current_user_id()
         if user_id:
             rating = c.ratings.get_rating(user_id, movie_id)
@@ -112,6 +123,17 @@ def details_dialog(movie_id: int) -> None:
                 st.success(f"A te értékelésed: {rating.score:g}/10" + (f" – „{rating.review}”" if rating.review else ""))
     if current_user_id():
         action_buttons(movie, key=f"det_{movie_id}", exclude=("details",))
+
+
+@st.dialog("Részek és haladás", width="large")
+def episodes_dialog(series_id: int) -> None:
+    from components.episodes import render_episode_tracker
+
+    movie = get_container().movies.get_movie(series_id)
+    if movie is not None:
+        st.markdown(f"<div class='detail-title'>{esc(movie.title)}</div>"
+                    f"<div class='detail-meta'>{esc(meta_line(movie, 3))}</div>", unsafe_allow_html=True)
+    render_episode_tracker(series_id, key=f"epdlg_{series_id}")
 
 
 def render_pending_dialog() -> None:
@@ -123,3 +145,5 @@ def render_pending_dialog() -> None:
         rating_dialog(movie_id)
     elif kind == "details":
         details_dialog(movie_id)
+    elif kind == "episodes":
+        episodes_dialog(movie_id)

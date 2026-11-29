@@ -15,6 +15,7 @@ from services.import_service import MovieImportService
 from services.movie_service import MovieService
 from services.rating_service import RatingService
 from services.recommendation_service import RecommendationService
+from services.series_service import SeriesService
 from services.stats_service import StatsService
 from services.tmdb_service import TMDBClient
 from services.user_service import UserService
@@ -37,6 +38,7 @@ class ServiceContainer:
     exports: ExportService
     sync: SyncStatus = field(default_factory=lambda: SyncStatus("local"))
     auth: Optional[AuthService] = None
+    series: Optional[SeriesService] = None
 
     @property
     def online(self) -> bool:
@@ -72,4 +74,5 @@ def build_container(settings: Optional[Settings] = None, encoder: Optional[Encod
         movies=MovieService(db, importer), users=users, ratings=ratings, embeddings=embeddings,
         recommendations=recommendations, stats=StatsService(db, recommendations),
         exports=ExportService(db, ratings, users, importer), sync=sync, auth=AuthService(db),
+        series=SeriesService(db, importer, on_change=recommendations.invalidate),
     )

@@ -38,21 +38,23 @@ class MovieService:
     def search(self, query: str = "", genre_ids: Sequence[int] = (), year_from: Optional[int] = None,
                year_to: Optional[int] = None, min_vote: Optional[float] = None,
                max_runtime: Optional[int] = None, order: str = "popularity", limit: int = 40,
-               offset: int = 0, person_ids: Sequence[int] = ()) -> list[Movie]:
+               offset: int = 0, person_ids: Sequence[int] = (), media_type: Optional[str] = None) -> list[Movie]:
+        """``media_type``: "movie" | "tv" | None (mindkettő)."""
         with self.db.session() as session:
             return MovieRepository(session).search(query, genre_ids, year_from, year_to, min_vote,
-                                                   max_runtime, order, limit, offset, person_ids)
+                                                   max_runtime, order, limit, offset, person_ids, media_type)
 
     def search_people(self, query: str, limit: int = 20) -> list[dict]:
         """Színész/rendező keresése név szerint: [{id, name, movies, directed}]."""
         with self.db.session() as session:
             return PersonRepository(session).search(query, limit)
 
-    def search_online(self, query: str) -> list[Movie]:
-        """TMDB-keresés: a találatok az adatbázisba kerülnek (duplikáció nélkül)."""
+    def search_online(self, query: str, media: str = "movie") -> list[Movie]:
+        """TMDB-keresés (``media``: "movie" | "tv" | "all"): a találatok az adatbázisba kerülnek
+        (duplikáció nélkül)."""
         if not self.importer or not query.strip():
             return []
-        ids = self.importer.search_and_import(query.strip())
+        ids = self.importer.search_and_import(query.strip(), media=media)
         return self.get_movies(ids)
 
     def genres(self) -> list[Genre]:
@@ -62,13 +64,18 @@ class MovieService:
     def genre_map(self) -> dict[int, str]:
         return {g.id: g.name for g in self.genres()}
 
-    def onboarding_candidates(self, count: int = 30, exclude: Sequence[int] = ()) -> list[Movie]:
-        """Különböző műfajú, sokak által ismert filmek (sok szavazat) körforgásos válogatása."""
+    def onboarding_candidates(self, count: int = 30, exclude: Sequence[int] = (),
+                              media_type: Optional[str] = "movie") -> list[Movie]:
+        """Különböző műfajú, sokak által ismert filmek/sorozatok (sok szavazat) körforgásos válogatása.
+        ``media_type``: "movie" | "tv" | None (vegyesen)."""
         exclude_set = set(exclude)
+        min_votes = 200 if media_type == "tv" else 500  # a sorozatok kevesebb szavazatot kapnak
         with self.db.session() as session:
             repo = MovieRepository(session)
             genres = GenreRepository(session).all()
-            per_genre = {g.id: repo.top_known_by_genre(g.id, limit=count, exclude=exclude_set) for g in genres}
+            per_genre = {g.id: repo.top_known_by_genre(g.id, limit=count, exclude=exclude_set,
+                                                       min_votes=min_votes, media_type=media_type)
+                         for g in genres}
             chosen: list[Movie] = []
             seen: set[int] = set(exclude_set)
             depth = 0
@@ -86,7 +93,7 @@ class MovieService:
                 if not progressed and depth > 3:
                     break
             if len(chosen) < count:  # kevés műfajadat esetén népszerűség szerint töltjük fel
-                for movie in repo.search(order="vote_count", limit=count * 2):
+                for movie in repo.search(order="vote_count", limit=count * 2, media_type=media_type):
                     if movie.id not in seen:
                         chosen.append(movie)
                         seen.add(movie.id)

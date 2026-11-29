@@ -10,15 +10,19 @@ from typing import Callable, Iterable, Optional
 from ai.embeddings import build_movie_text, text_hash
 from database.connection import Database
 from database.models import utcnow
-from database.repositories import GenreRepository, ImportJobRepository, MovieRepository
+from database.repositories import EpisodeRepository, GenreRepository, ImportJobRepository, MovieRepository
 from services.tmdb_service import (
     LIST_SOURCES,
     TMDB_MAX_PAGE,
+    TV_ONLY_GENRES,
     TMDBClient,
     TMDBError,
     TMDBNotFound,
     parse_details,
     parse_list_item,
+    parse_season,
+    parse_tv_details,
+    source_media,
 )
 
 logger = logging.getLogger(__name__)
@@ -45,19 +49,38 @@ class MovieImportService:
         self.detail_batch_size = detail_batch_size
 
     # --- Műfajok -----------------------------------------------------------------
-    def sync_genres(self, force: bool = False) -> int:
+    def sync_genres(self, force: bool = False, media: str = "movie") -> int:
+        """Filmes műfajok; ``media="tv"`` esetén a csak sorozatoknál létező műfajok is."""
         with self.db.session() as session:
             repo = GenreRepository(session)
-            if repo.count() > 0 and not force:
-                return 0
-            hu = self.client.genres(self.client.language)
-            en = self.client.genres("en-US")
-            names_en = {g["id"]: g["name"] for g in en}
-            for genre in hu:
-                repo.upsert(int(genre["id"]), name_hu=genre.get("name"), name_en=names_en.get(genre["id"]))
-            for gid, name in names_en.items():
-                repo.upsert(int(gid), name_en=name)
-            return len(hu)
+            synced = 0
+            if repo.count() == 0 or force:
+                synced += self._store_genres(repo, "movie")
+            if media == "tv" and (force or len(repo.by_ids(TV_ONLY_GENRES)) < len(TV_ONLY_GENRES)):
+                synced += self._store_genres(repo, "tv", only=TV_ONLY_GENRES)
+            return synced
+
+    def _store_genres(self, repo: GenreRepository, media: str, only: Optional[set[int]] = None) -> int:
+        extra = {} if media == "movie" else {"media": media}
+        hu = self.client.genres(self.client.language, **extra)
+        en = self.client.genres("en-US", **extra)
+        names_en = {int(g["id"]): g["name"] for g in en}
+        stored = 0
+        for genre in hu:
+            gid = int(genre["id"])
+            if only is None or gid in only:
+                repo.upsert(gid, name_hu=genre.get("name"), name_en=names_en.get(gid))
+                stored += 1
+        for gid, name in names_en.items():
+            if only is None or gid in only:
+                repo.upsert(gid, name_en=name)
+        return stored
+
+    def _details(self, movie_id: int) -> dict:
+        """Film vagy sorozat (negatív azonosító) részletes adatai, normalizálva."""
+        if movie_id < 0:
+            return parse_tv_details(self.client.tv_details(-movie_id))
+        return parse_details(self.client.movie_details(movie_id))
 
     # --- Listák (oldalanként, folytatható) ------------------------------------------
     def import_list(self, source: str, pages: int, progress: Optional[ProgressCallback] = None,
@@ -90,7 +113,8 @@ class MovieImportService:
                     job = ImportJobRepository(session).get_or_create(source)
                     job.status, job.last_error = "error", str(exc)
                 break
-            items = [parse_list_item(i) for i in data.get("results", []) if not i.get("adult")]
+            media = source_media(source)
+            items = [parse_list_item(i, media) for i in data.get("results", []) if not i.get("adult")]
             with self.db.session() as session:
                 repo = MovieRepository(session)
                 new_count = sum(1 for item in items if repo.upsert_stub(item)[1])
@@ -128,11 +152,11 @@ class MovieImportService:
             batch = ids[start:start + self.detail_batch_size]
             results: list[dict] = []
             with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
-                futures = {pool.submit(self.client.movie_details, mid): mid for mid in batch}
+                futures = {pool.submit(self._details, mid): mid for mid in batch}
                 for future in as_completed(futures):
                     movie_id = futures[future]
                     try:
-                        results.append(parse_details(future.result()))
+                        results.append(future.result())
                     except TMDBNotFound:
                         logger.info("A film már nem érhető el a TMDB-n: %s", movie_id)
                         report.failed.append(movie_id)
@@ -192,17 +216,25 @@ class MovieImportService:
                    should_stop: Optional[Callable[[], bool]] = None) -> ImportReport:
         """Teljes import: műfajok → listaoldalak → hiányzó részletek."""
         report = ImportReport()
-        self.sync_genres()
+        self.sync_genres(media=source_media(source))
         self.import_list(source, pages, progress=progress, should_stop=should_stop, report=report)
         self.fetch_missing_details(progress=progress, should_stop=should_stop, report=report)
         report.api_requests = self.client.request_count
         return report
 
-    def search_and_import(self, query: str, detail_limit: int = 10) -> list[int]:
-        """TMDB-keresés; a találatokat elmenti, és a legjobbak részleteit letölti."""
-        self.sync_genres()
-        data = self.client.search_movies(query)
-        items = [parse_list_item(i) for i in data.get("results", []) if not i.get("adult")]
+    def search_and_import(self, query: str, detail_limit: int = 10, media: str = "movie") -> list[int]:
+        """TMDB-keresés (``media``: "movie" | "tv" | "all"); a találatokat elmenti, és a
+        legjobbak részleteit letölti."""
+        items: list[dict] = []
+        if media in ("movie", "all"):
+            self.sync_genres()
+            data = self.client.search_movies(query)
+            items += [parse_list_item(i) for i in data.get("results", []) if not i.get("adult")]
+        if media in ("tv", "all"):
+            self.sync_genres(media="tv")
+            data = self.client.search_tv(query)
+            items += [parse_list_item(i, "tv") for i in data.get("results", []) if not i.get("adult")]
+        items.sort(key=lambda i: -(i.get("popularity") or 0))
         with self.db.session() as session:
             repo = MovieRepository(session)
             for item in items:
@@ -210,6 +242,40 @@ class MovieImportService:
         ids = [i["id"] for i in items]
         self.ensure_details(ids[:detail_limit])
         return ids
+
+    # --- Sorozatrészek (igény szerint) -------------------------------------------------
+    def ensure_episodes(self, series_id: int, max_age_hours: float = 24.0, force: bool = False) -> int:
+        """Letölti a sorozat összes évadának részeit (rész-értékelésekkel), ha még nincsenek meg,
+        vagy egy még futó sorozatnál elavultak. Visszatér: a mentett részek száma (0 = nem kellett)."""
+        if series_id >= 0:
+            return 0
+        with self.db.session() as session:
+            movie = MovieRepository(session).get(series_id)
+            if movie is None:
+                return 0
+            fetched_at = movie.episodes_fetched_at
+            ended = (movie.series_status or "") in ("Ended", "Canceled")
+        if not force and fetched_at is not None and (ended or utcnow() - fetched_at < timedelta(hours=max_age_hours)):
+            return 0
+        details = parse_tv_details(self.client.tv_details(-series_id))
+        self._save_details([details])
+        seasons: dict[int, list[dict]] = {}
+        with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
+            futures = {pool.submit(self.client.tv_season, -series_id, n): n for n in details["season_numbers"]}
+            for future in as_completed(futures):
+                try:
+                    seasons[futures[future]] = parse_season(future.result())
+                except TMDBNotFound:
+                    seasons[futures[future]] = []
+        total = 0
+        with self.db.session() as session:
+            repo = EpisodeRepository(session)
+            for number, episodes in seasons.items():
+                total += repo.replace_season(series_id, number, episodes)
+            movie = MovieRepository(session).get(series_id)
+            if movie is not None:
+                movie.episodes_fetched_at = utcnow()
+        return total
 
     def job_states(self) -> list[dict]:
         with self.db.session() as session:

@@ -8,23 +8,23 @@ from services.tmdb_service import TMDBError
 c = get_container()
 user = require_user()
 
-st.title("Filmkereső")
+st.title("Kereső")
 
 similar_to = st.session_state.get("similar_to")
 if similar_to:
     seed = c.movies.get_movie(similar_to)
     if seed is not None:
         head, close = st.columns([5, 1])
-        head.subheader(f"Hasonló filmek: {seed.title}")
+        head.subheader(f"Hasonló {'sorozatok' if seed.is_tv else 'filmek'}: {seed.title}")
         if close.button("Bezárás", width="stretch"):
             st.session_state.pop("similar_to", None)
             st.rerun()
         if c.recommendations.catalog_size() == 0 or seed.embedding is None:
-            st.warning("Ehhez a filmhez még nincs embedding – generáld le a Beállításokban.")
+            st.warning(f"Ehhez a {'sorozathoz' if seed.is_tv else 'filmhez'} még nincs embedding – generáld le a Beállításokban.")
         else:
             recs = c.recommendations.similar_movies(similar_to, user.id, limit=10)
             movies = {m.id: m for m in c.movies.get_movies([r.movie_id for r in recs])}
-            st.caption("Rangsor: 75% szemantikai hasonlóság a kiválasztott filmhez + 25% a tanult ízlésed.")
+            st.caption(f"Rangsor: 75% szemantikai hasonlóság a kiválasztott {'sorozathoz' if seed.is_tv else 'filmhez'} + 25% a tanult ízlésed.")
             for i, rec in enumerate(recs):
                 if rec.movie_id in movies:
                     render_recommendation(movies[rec.movie_id], rec, key=f"sim_{i}_{rec.movie_id}")
@@ -32,13 +32,15 @@ if similar_to:
 
 genres = c.movies.genre_map()
 with st.container(border=True):
-    person = person_picker("Színész vagy rendező filmjei (opcionális)")
+    person = person_picker("Színész, rendező vagy alkotó munkái (opcionális)")
     if person:
-        st.caption(f"Csak azok a filmek, amelyekben {person[1]} szerepel vagy amelyeket rendezett. "
-                   "A többi szűrő is érvényes.")
+        st.caption(f"Csak azok a filmek és sorozatok, amelyekben {person[1]} szerepel, vagy amelyeket rendezett / "
+                   "alkotott. A többi szűrő is érvényes.")
+KINDS = {"all": "Mind", "movie": "Filmek", "tv": "Sorozatok"}
 with st.form("search_form", border=False):
-    col1, col2 = st.columns([3, 1])
-    query = col1.text_input("Cím (magyar vagy eredeti)", placeholder="pl. Eredet, Inception, Amélie…")
+    col1, col_kind, col2 = st.columns([3, 1.3, 1])
+    query = col1.text_input("Cím (magyar vagy eredeti)", placeholder="pl. Eredet, Inception, Trónok harca…")
+    kind = col_kind.segmented_control("Típus", list(KINDS), format_func=KINDS.get, default="all") or "all"
     order = col2.selectbox("Rendezés", ["popularity", "vote_average", "vote_count", "year", "title"],
                            format_func={"popularity": "Népszerűség", "vote_average": "Közösségi értékelés",
                                         "vote_count": "Szavazatok száma", "year": "Év (újabb elöl)",
@@ -55,7 +57,7 @@ with st.form("search_form", border=False):
 if online and query.strip():
     with st.spinner("Keresés a TMDB-n, a találatok mentése…"):
         try:
-            found = c.movies.search_online(query)
+            found = c.movies.search_online(query, media=kind)
             st.success(f"{len(found)} találat a TMDB-n – elmentve a helyi adatbázisba. "
                        "Az új filmek embeddingjét a Beállításokban (vagy automatikusan értékeléskor) generáld le.")
             c.embeddings.generate_missing(limit=50)
@@ -64,7 +66,8 @@ if online and query.strip():
 
 results = c.movies.search(query=query, genre_ids=genre_ids, year_from=years[0] if years[0] > 1920 else None,
                           year_to=years[1] if years[1] < 2030 else None, min_vote=min_vote or None,
-                          order=order, limit=60, person_ids=(person[0],) if person else ())
+                          order=order, limit=60, person_ids=(person[0],) if person else (),
+                          media_type=None if kind == "all" else kind)
 st.caption(f"{len(results)} találat (legfeljebb 60)")
 if results:
     render_grid(results, key="search", per_row=6, statuses=c.users.all_statuses(current_user_id()))

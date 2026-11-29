@@ -29,6 +29,8 @@ from core.version import APP_VERSION, parse_version
 from database.connection import Database
 from database.models import (
     AppMeta,
+    Episode,
+    EpisodeProgress,
     Genre,
     GenrePreference,
     Keyword,
@@ -262,6 +264,16 @@ def merge_database(source: Database, target: Database, since: Optional[datetime]
                 _insert_batched(dst, table, (r for r in _rows(src, table, drop=drop)
                                              if r["movie_id"] in new_movie_ids), batch_size)
 
+        # Sorozatrészek: a célban még nem szereplők
+        episodes = Episode.__table__
+        target_episodes = {tuple(r) for r in dst.execute(
+            select(episodes.c.series_id, episodes.c.season_number, episodes.c.episode_number))}
+        counts["episodes"] = _insert_batched(
+            dst, episodes,
+            (r for r in _rows(src, episodes, drop=("id",))
+             if (r["series_id"], r["season_number"], r["episode_number"]) not in target_episodes),
+            batch_size)
+
         # 2) Profilok: név szerint párosítva
         users = User.__table__
         target_users = {name: uid for uid, name in dst.execute(select(users.c.id, users.c.name))}
@@ -370,6 +382,25 @@ def merge_database(source: Database, target: Database, since: Optional[datetime]
                 target_logs.add(key)
                 new_logs.append(row)
         counts["recommendation_logs"] = _insert_batched(dst, logs, new_logs, batch_size)
+
+        # 6b) Sorozatok nézési haladása (megnézett részek)
+        progress = EpisodeProgress.__table__
+        target_progress = {tuple(r) for r in dst.execute(
+            select(progress.c.user_id, progress.c.series_id, progress.c.season_number, progress.c.episode_number)
+            .where(progress.c.user_id.in_(target_user_ids)))}
+        new_progress = []
+        for row in _rows(src, progress, drop=("id",)):
+            if row["user_id"] not in user_map:
+                continue
+            tid = user_map[row["user_id"]]
+            if not _newer(row.get("watched_at"), since) and tid not in created_users:
+                continue
+            key = (tid, row["series_id"], row["season_number"], row["episode_number"])
+            if key not in target_progress:
+                row["user_id"] = tid
+                target_progress.add(key)
+                new_progress.append(row)
+        counts["episode_progress"] = _insert_batched(dst, progress, new_progress, batch_size)
 
         # 7) Betanított modellek – csak az újonnan átvitt profiloké (a többi újratanítható)
         models = TrainedModel.__table__

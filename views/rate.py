@@ -8,16 +8,27 @@ from core.constants import ListType
 c = get_container()
 user = require_user()
 
-st.title("Filmek értékelése")
-tab_quick, tab_single = st.tabs([":material/bolt: Gyors betanítás (cold start)", ":material/search: Film keresése és értékelése"])
+st.title("Értékelés")
+tab_quick, tab_single = st.tabs([":material/bolt: Gyors értékelés", ":material/search: Keresés és értékelés"])
 
 NOT_SEEN, SEEN = "Nem láttam", "Láttam"
 OPTIONS = [NOT_SEEN, SEEN] + [str(i) for i in range(1, 11)]
+MEDIA_LABELS = {"movie": "Filmek", "tv": "Sorozatok", "all": "Vegyesen"}
+
+
+def interleave(*groups):
+    out = []
+    for items in zip(*groups):
+        out.extend(items)
+    for group in groups:  # a rövidebb lista után a hosszabbik maradéka
+        out.extend(m for m in group if m not in out)
+    return out
 
 with tab_quick:
     profile_ratings = len(c.ratings.user_ratings(user.id))
-    st.markdown("Értékelj gyorsan ismert, különböző műfajú filmeket. Amit nem láttál, hagyd **„Nem láttam”** "
-                "állásban – ezek később ajánlhatók maradnak. Már néhány értékelésből is készül kezdeti ajánlás.")
+    st.markdown("Értékelj gyorsan ismert, különböző műfajú filmeket vagy sorozatokat. Amit nem láttál, hagyd "
+                "**„Nem láttam”** állásban – ezek később ajánlhatók maradnak. Sorozatnál mindig a **teljes "
+                "sorozatot** értékeled. Már néhány értékelésből is készül kezdeti ajánlás.")
     st.progress(min(profile_ratings / 30, 1.0), text=f"{profile_ratings} értékelés (10–30 ajánlott a jó kezdéshez)")
 
     genres = c.movies.genre_map()
@@ -36,27 +47,40 @@ with tab_quick:
                 except ValueError as exc:
                     st.error(str(exc))
 
-    batch_size = st.select_slider("Filmek száma ebben a körben", [10, 15, 20, 30], value=15)
+    media_col, size_col = st.columns([1, 2])
+    media = media_col.segmented_control("Mit értékelj?", list(MEDIA_LABELS), format_func=MEDIA_LABELS.get,
+                                        default="movie", key="quick_media") or "movie"
+    batch_size = size_col.select_slider("Ennyi ebben a körben", [10, 15, 20, 30], value=15)
     seen_or_skipped = c.users.seen_movie_ids(user.id) | c.users.list_movie_ids(user.id, ListType.NOT_SEEN)
-    batch_key = ("_onboarding_batch", user.id, batch_size)
-    if st.session_state.get("_onboarding_key") != batch_key or st.button("Másik filmek", icon=":material/shuffle:"):
-        candidates = c.movies.onboarding_candidates(batch_size, exclude=list(seen_or_skipped))
+    batch_key = ("_onboarding_batch", user.id, batch_size, media)
+    if st.session_state.get("_onboarding_key") != batch_key or st.button("Másikat kérek", icon=":material/shuffle:"):
+        exclude = list(seen_or_skipped)
+        if media == "all":
+            half = (batch_size + 1) // 2
+            candidates = interleave(c.movies.onboarding_candidates(half, exclude=exclude, media_type="movie"),
+                                    c.movies.onboarding_candidates(batch_size - half, exclude=exclude,
+                                                                   media_type="tv"))
+        else:
+            candidates = c.movies.onboarding_candidates(batch_size, exclude=exclude, media_type=media)
         st.session_state["_onboarding_ids"] = [m.id for m in candidates]
         st.session_state["_onboarding_key"] = batch_key
     movies = [m for m in c.movies.get_movies(st.session_state.get("_onboarding_ids", []))
               if m.id not in seen_or_skipped]
 
     if not movies:
-        st.info("Nincs több értékelhető ismert film. Tölts le továbbiakat a TMDB-ről, vagy használd a keresőt.")
-        if c.online and st.button("További 500 ismert film letöltése", icon=":material/download:", type="primary"):
+        noun = {"movie": "film", "tv": "sorozat", "all": "film vagy sorozat"}[media]
+        st.info(f"Nincs több értékelhető ismert {noun}. Tölts le továbbiakat a TMDB-ről, vagy használd a keresőt.")
+        source = "tv_most_voted" if media == "tv" else "most_voted"
+        if c.online and st.button(f"További 500 ismert {'sorozat' if media == 'tv' else 'film'} letöltése",
+                                  icon=":material/download:", type="primary"):
             bar = st.progress(0.0, text="Letöltés a TMDB-ről…")
             report = c.importer.run_import(
-                "most_voted", 25, progress=lambda stage, d, t: bar.progress(min(d / max(t, 1), 1.0),
+                source, 25, progress=lambda stage, d, t: bar.progress(min(d / max(t, 1), 1.0),
                                                                             text=f"{stage}: {d}/{t}"))
             c.embeddings.generate_missing(progress=lambda d, t: bar.progress(d / max(t, 1),
                                                                             text=f"Embeddingek: {d}/{t}"))
             st.session_state.pop("_onboarding_key", None)
-            flash(f"{report.new_movies} új film letöltve.", "🎬")
+            flash(f"{report.new_movies} új {'sorozat' if media == 'tv' else 'film'} letöltve.", "🎬")
             st.rerun()
     else:
         with st.form("onboarding_form"):
@@ -87,21 +111,25 @@ with tab_quick:
                 if total >= 10:
                     c.users.set_onboarding_completed(user.id)
                 st.session_state.pop("_onboarding_key", None)
-                flash(f"{rated} értékelés, {watched} megnézett, {skipped} nem látott film rögzítve. "
+                flash(f"{rated} értékelés, {watched} megnézett, {skipped} nem látott rögzítve. "
                       f"Összesen {total} értékelésed van.", "⭐")
                 st.rerun()
 
 with tab_single:
-    query = st.text_input("Film címe", placeholder="Kezdd el gépelni a címet…", key="rate_query")
+    q_col, t_col = st.columns([3, 1])
+    query = q_col.text_input("Cím", placeholder="Kezdd el gépelni a film vagy sorozat címét…", key="rate_query")
+    single_media = t_col.segmented_control("Típus", list(MEDIA_LABELS), default="all", key="rate_media",
+                                           format_func={"movie": "Film", "tv": "Sorozat", "all": "Mind"}.get) or "all"
     if query:
-        results = c.movies.search(query=query, limit=20)
+        results = c.movies.search(query=query, limit=20, media_type=None if single_media == "all" else single_media)
         if not results and c.online and st.button("Keresés a TMDB-n"):
             with st.spinner("Keresés…"):
-                results = c.movies.search_online(query)
+                results = c.movies.search_online(query, media=single_media)
                 c.embeddings.generate_missing(limit=30)
         if results:
-            labels = {m.id: f"{m.title} ({m.release_year or '?'})" + (f" – {m.original_title}"
-                      if m.original_title and m.original_title != m.title else "") for m in results}
+            labels = {m.id: f"{m.title} ({m.release_year or '?'})" + (" – sorozat" if m.is_tv else "") +
+                      (f" – {m.original_title}" if m.original_title and m.original_title != m.title else "")
+                      for m in results}
             movie_id = st.selectbox("Találatok", list(labels), format_func=labels.get)
             movie = next(m for m in results if m.id == movie_id)
             left, right = st.columns([1, 3])
@@ -111,5 +139,9 @@ with tab_single:
                 st.markdown(f"<div class='detail-title'>{esc(movie.title)}</div>"
                             f"<div class='detail-meta'>{esc(meta_line(movie, 4))}</div>", unsafe_allow_html=True)
                 rating_form(movie.id, key=f"page_{movie.id}")
+                if movie.is_tv and st.button("Hol tartok? (részek pipálása)", icon=":material/checklist:",
+                                             key=f"rate_eps_{movie.id}"):
+                    st.session_state["pending_dialog"] = ("episodes", movie.id)
+                    st.rerun()
         else:
             st.info("Nincs találat a helyi adatbázisban.")

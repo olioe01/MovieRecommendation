@@ -75,6 +75,22 @@ def _m006_accounts(conn: Connection) -> None:
         model.__table__.create(conn, checkfirst=True)
 
 
+def _m007_series(conn: Connection) -> None:
+    # Sorozatok a movies táblában (negatív azonosítóval), részek és nézési haladás.
+    from database.models import Episode, EpisodeProgress
+
+    _add_column_if_missing(conn, "movies", "media_type", "VARCHAR(10) DEFAULT 'movie'")
+    conn.execute(text("UPDATE movies SET media_type = 'movie' WHERE media_type IS NULL"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_movies_media_type ON movies (media_type)"))
+    _add_column_if_missing(conn, "movies", "number_of_seasons", "INTEGER")
+    _add_column_if_missing(conn, "movies", "number_of_episodes", "INTEGER")
+    _add_column_if_missing(conn, "movies", "series_status", "VARCHAR(30)")
+    _add_column_if_missing(conn, "movies", "last_air_date", "VARCHAR(10)")
+    _add_column_if_missing(conn, "movies", "episodes_fetched_at", "TIMESTAMP")
+    for model in (Episode, EpisodeProgress):
+        model.__table__.create(conn, checkfirst=True)
+
+
 MIGRATIONS: list[Migration] = [
     Migration(1, "Kezdeti séma", _m001_initial),
     Migration(2, "Teljesítmény-indexek", _m002_indexes),
@@ -82,6 +98,7 @@ MIGRATIONS: list[Migration] = [
     Migration(4, "Betanított modell tárolása az adatbázisban", _m004_model_blob),
     Migration(5, "Programverzió és szinkronállapot tárolása", _m005_app_meta),
     Migration(6, "Webes fiókok, belépési kódok, munkamenetek", _m006_accounts),
+    Migration(7, "Sorozatok, részek és nézési haladás", _m007_series),
 ]
 
 

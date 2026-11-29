@@ -19,7 +19,40 @@ LIST_SOURCES: dict[str, dict[str, Any]] = {
         "label": "Legtöbb szavazatot kapott (ismert) filmek",
     },
     "now_playing": {"path": "/movie/now_playing", "params": {}, "label": "Most a mozikban"},
+    "tv_most_voted": {
+        "path": "/discover/tv",
+        "params": {"sort_by": "vote_count.desc", "include_adult": "false"},
+        "label": "Sorozatok: legtöbb szavazatot kapott (ismert)", "media": "tv",
+    },
+    "tv_popular": {"path": "/tv/popular", "params": {}, "label": "Sorozatok: népszerű", "media": "tv"},
+    "tv_top_rated": {"path": "/tv/top_rated", "params": {}, "label": "Sorozatok: legjobbra értékelt",
+                     "media": "tv"},
 }
+
+
+def source_media(source: str) -> str:
+    """A listaforrás médiatípusa: "movie" vagy "tv"."""
+    return LIST_SOURCES.get(source, {}).get("media", "movie")
+
+
+# A sorozatok saját TMDB-műfajai közül a filmes megfelelővel rendelkezőket a filmes műfajokra
+# képezzük le, így a műfaj-preferenciák, szűrők és affinitások közösek.
+TV_GENRE_MAP: dict[int, tuple[int, ...]] = {
+    10759: (28, 12),    # Action & Adventure → Akció, Kaland
+    10765: (878, 14),   # Sci-Fi & Fantasy → Sci-Fi, Fantasy
+    10768: (10752,),    # War & Politics → Háborús
+}
+# Csak sorozatoknál létező műfajok (Kids, News, Reality, Soap, Talk): saját műfajként maradnak.
+TV_ONLY_GENRES = {10762, 10763, 10764, 10766, 10767}
+
+
+def map_tv_genre_ids(genre_ids) -> list[int]:
+    out: list[int] = []
+    for g in genre_ids:
+        for mapped in TV_GENRE_MAP.get(int(g), (int(g),)):
+            if mapped not in out:
+                out.append(mapped)
+    return out
 TMDB_MAX_PAGE = 500  # a TMDB listavégpontjai legfeljebb 500 oldalt adnak vissza
 
 
@@ -130,8 +163,8 @@ class TMDBClient:
         self._get("/configuration")
         return True
 
-    def genres(self, language: Optional[str] = None) -> list[dict]:
-        data = self._get("/genre/movie/list", {"language": language or self.language})
+    def genres(self, language: Optional[str] = None, media: str = "movie") -> list[dict]:
+        data = self._get(f"/genre/{media}/list", {"language": language or self.language})
         return data.get("genres", [])
 
     def movie_list(self, source: str, page: int) -> dict:
@@ -154,6 +187,19 @@ class TMDBClient:
             params["year"] = year
         return self._get("/search/movie", params)
 
+    def tv_details(self, tv_id: int) -> dict:
+        return self._get(f"/tv/{tv_id}", {
+            "language": self.language,
+            "append_to_response": "credits,keywords,translations,external_ids",
+        })
+
+    def tv_season(self, tv_id: int, season_number: int) -> dict:
+        return self._get(f"/tv/{tv_id}/season/{season_number}", {"language": self.language})
+
+    def search_tv(self, query: str, page: int = 1) -> dict:
+        return self._get("/search/tv", {"query": query, "page": page, "language": self.language,
+                                        "include_adult": "false"})
+
 
 # --- Válaszok normalizálása -----------------------------------------------------
 def _year(date: Optional[str]) -> Optional[int]:
@@ -166,9 +212,12 @@ def _cut(value: Optional[str], length: int) -> Optional[str]:
     return value[:length] if isinstance(value, str) else value
 
 
-def parse_list_item(item: dict) -> dict:
+def parse_list_item(item: dict, media: str = "movie") -> dict:
+    if media == "tv":
+        return parse_tv_list_item(item)
     return {
         "id": int(item["id"]),
+        "media_type": "movie",
         "title": _cut(item.get("title") or item.get("original_title") or "?", 500),
         "original_title": _cut(item.get("original_title"), 500),
         "release_date": item.get("release_date") or None,
@@ -208,6 +257,7 @@ def parse_details(data: dict, max_cast: int = 10) -> dict:
     keywords = (data.get("keywords") or {}).get("keywords", [])
     return {
         "id": int(data["id"]),
+        "media_type": "movie",
         "title": _cut(data.get("title") or title_en or data.get("original_title") or "?", 500),
         "title_en": _cut(title_en, 500),
         "original_title": _cut(data.get("original_title"), 500),
@@ -230,3 +280,108 @@ def parse_details(data: dict, max_cast: int = 10) -> dict:
         "keywords": [(int(k["id"]), _cut(k.get("name", ""), 255)) for k in keywords],
         "credits": parsed_credits,
     }
+
+
+# --- Sorozatok ------------------------------------------------------------------------
+def parse_tv_list_item(item: dict) -> dict:
+    first = item.get("first_air_date") or None
+    return {
+        "id": -int(item["id"]),
+        "media_type": "tv",
+        "title": _cut(item.get("name") or item.get("original_name") or "?", 500),
+        "original_title": _cut(item.get("original_name"), 500),
+        "release_date": first,
+        "release_year": _year(first),
+        "overview": item.get("overview") or None,
+        "vote_average": item.get("vote_average"),
+        "vote_count": item.get("vote_count"),
+        "popularity": item.get("popularity"),
+        "poster_path": item.get("poster_path"),
+        "backdrop_path": item.get("backdrop_path"),
+        "original_language": item.get("original_language"),
+        "adult": bool(item.get("adult", False)),
+        "genre_ids": map_tv_genre_ids(item.get("genre_ids") or []),
+    }
+
+
+def parse_tv_details(data: dict, max_cast: int = 10) -> dict:
+    translations = (data.get("translations") or {}).get("translations", [])
+    english = next((t.get("data", {}) for t in translations if t.get("iso_639_1") == "en"), {})
+    overview_hu = data.get("overview") or None
+    overview_en = english.get("overview") or None
+    title_en = english.get("name") or (data.get("original_name") if data.get("original_language") == "en" else None)
+
+    parsed_credits: list[dict] = []
+    for creator in data.get("created_by") or []:  # az alkotó a sorozat „rendezője”
+        parsed_credits.append({"person_id": int(creator["id"]), "name": _cut(creator.get("name", "?"), 255),
+                               "role": "director", "order": 0, "profile_path": creator.get("profile_path")})
+    credits = data.get("credits") or {}
+    for cast in sorted(credits.get("cast", []), key=lambda c: c.get("order", 999))[:max_cast]:
+        parsed_credits.append({"person_id": int(cast["id"]), "name": _cut(cast.get("name", "?"), 255),
+                               "role": "cast", "order": int(cast.get("order", 0)),
+                               "character": _cut(cast.get("character"), 255),
+                               "profile_path": cast.get("profile_path")})
+
+    kw = data.get("keywords") or {}
+    keywords = kw.get("results", kw.get("keywords", []))  # sorozatnál "results"
+    runtimes = [r for r in (data.get("episode_run_time") or []) if r]
+    runtime = int(sorted(runtimes)[len(runtimes) // 2]) if runtimes else None
+    if runtime is None:
+        last = data.get("last_episode_to_air") or {}
+        runtime = last.get("runtime") or None
+    genre_names = {int(g["id"]): g.get("name") for g in data.get("genres", [])}
+    genres: list[tuple[int, Optional[str]]] = []
+    for gid, name in genre_names.items():
+        mapped = TV_GENRE_MAP.get(gid)
+        if mapped:
+            genres.extend((m, None) for m in mapped if m not in [g for g, _ in genres])
+        elif gid not in [g for g, _ in genres]:
+            genres.append((gid, name))
+    first = data.get("first_air_date") or None
+    seasons = [s for s in data.get("seasons") or [] if (s.get("season_number") or 0) > 0]
+    return {
+        "id": -int(data["id"]),
+        "media_type": "tv",
+        "title": _cut(data.get("name") or title_en or data.get("original_name") or "?", 500),
+        "title_en": _cut(title_en, 500),
+        "original_title": _cut(data.get("original_name"), 500),
+        "release_date": first,
+        "release_year": _year(first),
+        "overview": overview_hu or overview_en,
+        "overview_en": overview_en,
+        "tagline": _cut(data.get("tagline") or None, 500),
+        "runtime": runtime,
+        "vote_average": data.get("vote_average"),
+        "vote_count": data.get("vote_count"),
+        "popularity": data.get("popularity"),
+        "poster_path": data.get("poster_path"),
+        "backdrop_path": data.get("backdrop_path"),
+        "original_language": data.get("original_language"),
+        "imdb_id": (data.get("external_ids") or {}).get("imdb_id"),
+        "adult": bool(data.get("adult", False)),
+        "number_of_seasons": len(seasons) or data.get("number_of_seasons"),
+        "number_of_episodes": data.get("number_of_episodes"),
+        "series_status": _cut(data.get("status"), 30),
+        "last_air_date": data.get("last_air_date") or None,
+        "season_numbers": [int(s["season_number"]) for s in seasons],
+        "genres": genres,
+        "keywords": [(int(k["id"]), _cut(k.get("name", ""), 255)) for k in keywords],
+        "credits": parsed_credits,
+    }
+
+
+def parse_season(data: dict) -> list[dict]:
+    out = []
+    for ep in data.get("episodes") or []:
+        if ep.get("episode_number") is None:
+            continue
+        out.append({
+            "season_number": int(ep.get("season_number", data.get("season_number", 0))),
+            "episode_number": int(ep["episode_number"]),
+            "name": _cut(ep.get("name"), 500),
+            "air_date": ep.get("air_date") or None,
+            "runtime": ep.get("runtime") or None,
+            "vote_average": ep.get("vote_average"),
+            "vote_count": ep.get("vote_count"),
+        })
+    return out

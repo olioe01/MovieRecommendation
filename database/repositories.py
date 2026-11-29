@@ -12,6 +12,8 @@ from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from database.models import (
+    Episode,
+    EpisodeProgress,
     Genre,
     GenrePreference,
     ImportJob,
@@ -30,11 +32,19 @@ from database.models import (
 )
 
 STUB_FIELDS = (
-    "title", "original_title", "release_date", "release_year", "overview",
+    "media_type", "title", "original_title", "release_date", "release_year", "overview",
     "vote_average", "vote_count", "popularity", "poster_path", "backdrop_path",
     "original_language", "adult",
 )
-DETAIL_FIELDS = STUB_FIELDS + ("title_en", "overview_en", "tagline", "runtime", "imdb_id")
+DETAIL_FIELDS = STUB_FIELDS + ("title_en", "overview_en", "tagline", "runtime", "imdb_id",
+                               "number_of_seasons", "number_of_episodes", "series_status", "last_air_date")
+
+
+def _media_filter(stmt, media_type: Optional[str]):
+    """``media_type``: "movie" | "tv" | None/"all" (mindkettő)."""
+    if media_type in ("movie", "tv"):
+        return stmt.where(Movie.media_type == media_type)
+    return stmt
 
 
 class GenreRepository:
@@ -121,8 +131,9 @@ class MovieRepository:
         limit: int = 50,
         offset: int = 0,
         person_ids: Sequence[int] = (),
+        media_type: Optional[str] = None,
     ) -> list[Movie]:
-        stmt = select(Movie)
+        stmt = _media_filter(select(Movie), media_type)
         if person_ids:
             stmt = stmt.where(Movie.id.in_(
                 select(MovieCredit.movie_id).where(MovieCredit.person_id.in_(list(person_ids)))))
@@ -153,11 +164,12 @@ class MovieRepository:
         return list(self.session.scalars(stmt))
 
     def top_known_by_genre(self, genre_id: int, limit: int, exclude: Iterable[int] = (),
-                           min_votes: int = 500) -> list[Movie]:
+                           min_votes: int = 500, media_type: Optional[str] = None) -> list[Movie]:
         exclude = list(exclude)
         stmt = (select(Movie)
                 .join(movie_genres, movie_genres.c.movie_id == Movie.id)
                 .where(movie_genres.c.genre_id == genre_id, Movie.vote_count >= min_votes))
+        stmt = _media_filter(stmt, media_type)
         if exclude:
             stmt = stmt.where(Movie.id.notin_(exclude))
         stmt = stmt.order_by(Movie.vote_count.desc()).limit(limit)
@@ -189,7 +201,9 @@ class MovieRepository:
         total = self.session.scalar(select(func.count(Movie.id))) or 0
         detailed = self.session.scalar(select(func.count(Movie.id)).where(Movie.details_fetched.is_(True))) or 0
         embedded = self.session.scalar(select(func.count(Movie.id)).where(Movie.embedding.isnot(None))) or 0
-        return {"total": total, "detailed": detailed, "embedded": embedded}
+        series = self.session.scalar(select(func.count(Movie.id)).where(Movie.media_type == "tv")) or 0
+        return {"total": total, "detailed": detailed, "embedded": embedded, "series": series,
+                "movies": total - series}
 
     # --- Írás -----------------------------------------------------------------
     def upsert_stub(self, data: dict) -> tuple[Movie, bool]:
@@ -197,7 +211,8 @@ class MovieRepository:
         movie = self.session.get(Movie, data["id"])
         created = movie is None
         if created:
-            movie = Movie(id=data["id"], title=data.get("title") or data.get("original_title") or "?")
+            movie = Movie(id=data["id"], title=data.get("title") or data.get("original_title") or "?",
+                          media_type=data.get("media_type") or ("tv" if data["id"] < 0 else "movie"))
             self.session.add(movie)
         for field in STUB_FIELDS:
             value = data.get(field)
@@ -223,7 +238,8 @@ class MovieRepository:
     def save_details(self, data: dict) -> Movie:
         movie = self.session.get(Movie, data["id"])
         if movie is None:
-            movie = Movie(id=data["id"], title=data.get("title") or "?")
+            movie = Movie(id=data["id"], title=data.get("title") or "?",
+                          media_type=data.get("media_type") or ("tv" if data["id"] < 0 else "movie"))
             self.session.add(movie)
         for field in DETAIL_FIELDS:
             if field in data:
@@ -528,6 +544,96 @@ class ImportJobRepository:
         job.last_error = None
 
 
+class EpisodeRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def for_series(self, series_id: int) -> list[Episode]:
+        return list(self.session.scalars(select(Episode).where(Episode.series_id == series_id)
+                                         .order_by(Episode.season_number, Episode.episode_number)))
+
+    def replace_season(self, series_id: int, season_number: int, episodes: Sequence[dict]) -> int:
+        """Egy évad részeinek mentése (upsert); a TMDB-n már nem szereplő részeket törli."""
+        existing = {e.episode_number: e for e in self.session.scalars(select(Episode).where(
+            Episode.series_id == series_id, Episode.season_number == season_number))}
+        keep = set()
+        for data in episodes:
+            number = int(data["episode_number"])
+            keep.add(number)
+            episode = existing.get(number)
+            if episode is None:
+                episode = Episode(series_id=series_id, season_number=season_number, episode_number=number)
+                self.session.add(episode)
+            for field in ("name", "air_date", "runtime", "vote_average", "vote_count"):
+                setattr(episode, field, data.get(field))
+        for number, episode in existing.items():
+            if number not in keep:
+                self.session.delete(episode)
+        return len(keep)
+
+    def aired_counts(self, series_ids: Iterable[int], today: str) -> dict[int, int]:
+        """Sorozatonként a már levetített (``air_date <= today``) részek száma."""
+        ids = list(series_ids)
+        if not ids:
+            return {}
+        return dict(self.session.execute(
+            select(Episode.series_id, func.count(Episode.id))
+            .where(Episode.series_id.in_(ids), Episode.air_date.isnot(None), Episode.air_date <= today)
+            .group_by(Episode.series_id)).all())
+
+    def counts_by_series(self, series_ids: Iterable[int]) -> dict[int, int]:
+        ids = list(series_ids)
+        if not ids:
+            return {}
+        return dict(self.session.execute(select(Episode.series_id, func.count(Episode.id))
+                                         .where(Episode.series_id.in_(ids)).group_by(Episode.series_id)).all())
+
+
+class EpisodeProgressRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def watched(self, user_id: int, series_id: int) -> set[tuple[int, int]]:
+        return {(s, e) for s, e in self.session.execute(
+            select(EpisodeProgress.season_number, EpisodeProgress.episode_number)
+            .where(EpisodeProgress.user_id == user_id, EpisodeProgress.series_id == series_id))}
+
+    def set_watched(self, user_id: int, series_id: int, episodes: Iterable[tuple[int, int]]) -> tuple[int, int]:
+        """A megnézett részek halmazát a megadottra állítja. Visszatér: (hozzáadva, eltávolítva)."""
+        wanted = {(int(s), int(e)) for s, e in episodes}
+        current = self.watched(user_id, series_id)
+        removed = current - wanted
+        for s, e in removed:
+            self.session.execute(delete(EpisodeProgress).where(
+                EpisodeProgress.user_id == user_id, EpisodeProgress.series_id == series_id,
+                EpisodeProgress.season_number == s, EpisodeProgress.episode_number == e))
+        added = wanted - current
+        for s, e in sorted(added):
+            self.session.add(EpisodeProgress(user_id=user_id, series_id=series_id, season_number=s,
+                                             episode_number=e))
+        self.session.flush()
+        return len(added), len(removed)
+
+    def by_series(self, user_id: int) -> dict[int, set[tuple[int, int]]]:
+        out: dict[int, set[tuple[int, int]]] = {}
+        for sid, s, e in self.session.execute(
+                select(EpisodeProgress.series_id, EpisodeProgress.season_number, EpisodeProgress.episode_number)
+                .where(EpisodeProgress.user_id == user_id)):
+            out.setdefault(sid, set()).add((s, e))
+        return out
+
+    def last_watched_at(self, user_id: int) -> dict[int, datetime]:
+        return dict(self.session.execute(
+            select(EpisodeProgress.series_id, func.max(EpisodeProgress.watched_at))
+            .where(EpisodeProgress.user_id == user_id).group_by(EpisodeProgress.series_id)).all())
+
+    def signature(self, user_id: int) -> tuple[int, str]:
+        row = self.session.execute(
+            select(func.count(EpisodeProgress.id), func.max(EpisodeProgress.watched_at))
+            .where(EpisodeProgress.user_id == user_id)).one()
+        return int(row[0] or 0), str(row[1])
+
+
 class TrainedModelRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -555,7 +661,7 @@ def catalog_rows(session: Session, model_name: str):
     """Nyers, gyors lekérdezések az ajánló katalógusának felépítéséhez."""
     movies = session.execute(
         select(Movie.id, Movie.title, Movie.release_year, Movie.vote_average, Movie.vote_count,
-               Movie.popularity, Movie.runtime, Movie.original_language, Movie.embedding)
+               Movie.popularity, Movie.runtime, Movie.original_language, Movie.embedding, Movie.media_type)
         .where(Movie.embedding.isnot(None), Movie.embedding_model == model_name)
     ).all()
     genres = session.execute(select(movie_genres.c.movie_id, movie_genres.c.genre_id)).all()

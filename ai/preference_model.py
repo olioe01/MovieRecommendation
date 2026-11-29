@@ -38,6 +38,25 @@ class UserSignals:
     watched: set[int] = field(default_factory=set)
     not_seen: set[int] = field(default_factory=set)
     genre_preferences: dict[int, int] = field(default_factory=dict)
+    # Elkezdett sorozatok: azonosító → a megjelent részek hányad részét látta (0–1).
+    # Nem értékelés (részt nem lehet értékelni), hanem implicit pozitív jel.
+    watching: dict[int, float] = field(default_factory=dict)
+
+    def only_media(self, media: str) -> "UserSignals":
+        """Csak a filmek (``"movie"``) vagy csak a sorozatok (``"tv"``) jelzései; ``"all"``: mind."""
+        if media not in ("movie", "tv"):
+            return self
+        keep = (lambda m: m < 0) if media == "tv" else (lambda m: m >= 0)
+
+        def ids(values: set[int]) -> set[int]:
+            return {m for m in values if keep(m)}
+
+        return replace(
+            self, ratings=[r for r in self.ratings if keep(r.movie_id)],
+            favorites=ids(self.favorites), watchlist=ids(self.watchlist), interested=ids(self.interested),
+            dismissed=ids(self.dismissed), watched=ids(self.watched), not_seen=ids(self.not_seen),
+            watching={m: f for m, f in self.watching.items() if keep(m)} if media == "tv" else {},
+        )
 
     def subset(self, keep_movie_ids: Iterable[int]) -> "UserSignals":
         """Csak a megadott filmek értékeléseit tartja meg; a kihagyott filmekről
@@ -51,6 +70,7 @@ class UserSignals:
             favorites=self.favorites - hidden, watchlist=self.watchlist - hidden,
             interested=self.interested - hidden, dismissed=self.dismissed - hidden,
             watched=self.watched - hidden, not_seen=self.not_seen - hidden,
+            watching={m: f for m, f in self.watching.items() if m not in hidden},
         )
 
 
@@ -110,6 +130,8 @@ class ProfileParams:
     favorite_bonus: float = 1.5
     interested_weight: float = 0.5
     watchlist_weight: float = 0.3
+    watching_base_weight: float = 0.3   # elkezdett, még nem értékelt sorozat
+    watching_progress_weight: float = 1.2  # + ennyi a látott részek arányában
     dismissed_weight: float = 0.35   # szándékosan jóval kisebb, mint egy rossz értékelés
     recency_half_life_days: float = 365.0
     max_cast: int = 5
@@ -221,6 +243,17 @@ class TasteProfileBuilder:
                     neg += weight * cat.vectors[row]
                     neg_w += weight
 
+        # Elkezdett, de még nem értékelt sorozatok: minél többet látott, annál erősebb pozitív jel.
+        for movie_id, fraction in signals.watching.items():
+            if movie_id in rated_ids or movie_id in signals.favorites:
+                continue
+            row = cat.row(movie_id)
+            if row is None or fraction <= 0:
+                continue
+            weight = p.watching_base_weight + p.watching_progress_weight * min(fraction, 1.0)
+            pos += weight * cat.vectors[row]
+            pos_w += weight
+
         def shrink(acc: dict[int, list[float]], k: float) -> dict[int, float]:
             return {key: float(sum(v) / (len(v) + k)) for key, v in acc.items()}
 
@@ -228,7 +261,8 @@ class TasteProfileBuilder:
             return {key: (len(v), float(np.mean(v))) for key, v in raw.items()}
 
         aspect_pref = {k: aspect_num[k] / (aspect_den[k] + 0.5) for k in aspect_num}
-        n_eff = n + 0.3 * len(signals.favorites | signals.interested | signals.dismissed)
+        n_eff = n + 0.3 * len(signals.favorites | signals.interested | signals.dismissed
+                              | (set(signals.watching) - rated_ids))
         return TasteProfile(
             user_id=signals.user_id,
             n_ratings=n,
@@ -252,7 +286,7 @@ class TasteProfileBuilder:
             aspect_preference=aspect_pref,
             aspect_stats={k: (len(v), float(np.mean(v))) for k, v in aspect_raw.items()},
             explicit_genres=dict(signals.genre_preferences),
-            seen_ids=rated_ids | signals.watched,
+            seen_ids=rated_ids | signals.watched | set(signals.watching),
             favorites=set(signals.favorites),
             watchlist=set(signals.watchlist),
             interested=set(signals.interested),

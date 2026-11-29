@@ -10,11 +10,13 @@ user = require_user()
 require_catalog()
 
 st.title("Hangulatalapú ajánlás")
-st.caption("Állítsd be, milyen filmre vágysz most. A csúszkák a tulajdonságok fontosságát jelentik (0 = nem számít). "
+st.caption("Állítsd be, milyen filmre vagy sorozatra vágysz most. A csúszkák a tulajdonságok fontosságát jelentik (0 = nem számít). "
            "A hangulatot a rendszer a helyi embeddingmodellel és a TMDB műfaj-/kulcsszóadataival értelmezi, "
            "majd összeveti a megtanult ízléseddel.")
 
 with st.form("mood_form"):
+    mood_media = st.segmented_control("Mit ajánljon?", ["movie", "tv", "all"], default="movie",
+                                      format_func={"movie": "Film", "tv": "Sorozat", "all": "Mindkettő"}.get, key="mood_media")
     cols = st.columns(4)
     weights = {}
     for i, mood in enumerate(MOODS):
@@ -40,7 +42,7 @@ if submitted:
             limit=count, mood_weights=active, query=query.strip() or None, context_weight=context_weight,
             max_runtime=max_runtime if max_runtime < 240 else None, min_vote_average=min_vote or None,
             year_from=years[0] if years[0] > 1920 else None, year_to=years[1] if years[1] < 2030 else None,
-            context="mood")
+            context="mood", media_type=mood_media or "movie")
         with st.spinner("Hangulat értelmezése és rangsorolás…"):
             recs = c.recommendations.recommend(user.id, request)
             intent = c.recommendations.interpret_query(query) if query.strip() else None
@@ -59,7 +61,7 @@ if stored and stored[0] == user.id:
     seen = c.users.seen_movie_ids(user.id)
     recs = [r for r in recs if r.movie_id not in seen]
     if not recs:
-        st.info("Nincs a feltételeknek megfelelő film.")
+        st.info("Nincs a feltételeknek megfelelő találat.")
     movies = {m.id: m for m in c.movies.get_movies([r.movie_id for r in recs])}
     for i, rec in enumerate(recs):
         if rec.movie_id in movies:

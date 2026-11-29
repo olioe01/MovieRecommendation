@@ -20,6 +20,8 @@ from core.constants import ListType
 from database.connection import Database
 from database.models import TrainedModel, utcnow
 from database.repositories import (
+    EpisodeProgressRepository,
+    EpisodeRepository,
     GenrePreferenceRepository,
     ListRepository,
     MovieRepository,
@@ -50,7 +52,7 @@ class RecommendationService:
         self.settings = settings
         self._engine: Optional[Engine] = None
         self._engine_signature: Optional[tuple] = None
-        self._profiles: dict[int, tuple[tuple, TasteProfile]] = {}
+        self._profiles: dict[tuple[int, str], tuple[tuple, TasteProfile]] = {}
         self._models: dict[int, tuple[int, Optional[RatingModel], str]] = {}
         self._lock = threading.RLock()
 
@@ -77,7 +79,8 @@ class RecommendationService:
             return MovieRepository(session).embedding_signature(self.embeddings.model_name)[0]
 
     # --- Profilok ---------------------------------------------------------------
-    def signals(self, user_id: int) -> UserSignals:
+    def signals(self, user_id: int, source: str = "all") -> UserSignals:
+        """A felhasználó jelzései; ``source``: "all" | "movie" | "tv" (mely adatokból tanuljon)."""
         with self.db.session() as session:
             ratings = RatingRepository(session).for_user(user_id)
             lists = ListRepository(session)
@@ -91,29 +94,53 @@ class RecommendationService:
                 watched=lists.movie_ids(user_id, ListType.WATCHED.value),
                 not_seen=lists.movie_ids(user_id, ListType.NOT_SEEN.value),
                 genre_preferences=GenrePreferenceRepository(session).for_user(user_id),
-            )
+                watching=self._watching(session, user_id),
+            ).only_media(source)
+
+    @staticmethod
+    def _watching(session, user_id: int) -> dict[int, float]:
+        """Elkezdett sorozatok: a látott részek aránya a már megjelent részekhez képest."""
+        progress = EpisodeProgressRepository(session).by_series(user_id)
+        if not progress:
+            return {}
+        today = utcnow().date().isoformat()
+        aired = EpisodeRepository(session).aired_counts(progress, today)
+        movies = {m.id: m for m in MovieRepository(session).get_many(list(progress))}
+        out = {}
+        for series_id, episodes in progress.items():
+            total = aired.get(series_id) or (movies[series_id].number_of_episodes if series_id in movies else 0)
+            out[series_id] = min(1.0, len(episodes) / total) if total else 0.5
+        return out
 
     def user_signature(self, user_id: int) -> tuple:
         with self.db.session() as session:
             return (RatingRepository(session).signature(user_id), ListRepository(session).signature(user_id),
-                    tuple(sorted(GenrePreferenceRepository(session).for_user(user_id).items())))
+                    tuple(sorted(GenrePreferenceRepository(session).for_user(user_id).items())),
+                    EpisodeProgressRepository(session).signature(user_id))
 
-    def profile(self, user_id: int) -> TasteProfile:
-        """Az ízlésprofil; minden értékelés/listaváltozás után automatikusan újraépül."""
+    def profile(self, user_id: int, source: str = "all") -> TasteProfile:
+        """Az ízlésprofil; minden értékelés/listaváltozás után automatikusan újraépül.
+        ``source``: "all" (filmek és sorozatok), "movie" vagy "tv" – mely adatokból tanuljon."""
         engine = self.engine()
         signature = self.user_signature(user_id)
+        key = (user_id, source)
         with self._lock:
-            cached = self._profiles.get(user_id)
+            cached = self._profiles.get(key)
             if cached and cached[0] == signature:
                 return cached[1]
-        profile = engine.builder.build(self.signals(user_id))
+        profile = engine.builder.build(self.signals(user_id, source))
+        if source != "all":  # a másik típus látott elemei se kerüljenek az ajánlásba
+            full = self.signals(user_id)
+            profile.seen_ids |= {r.movie_id for r in full.ratings} | full.watched | set(full.watching)
+            profile.dismissed |= full.dismissed
         with self._lock:
-            self._profiles[user_id] = (signature, profile)
+            self._profiles[key] = (signature, profile)
         return profile
 
     def invalidate(self, user_id: int) -> None:
         with self._lock:
-            self._profiles.pop(user_id, None)
+            for key in [k for k in self._profiles if k[0] == user_id]:
+                self._profiles.pop(key, None)
 
     # --- Regressziós modell -------------------------------------------------------
     def active_model(self, user_id: int) -> tuple[Optional[RatingModel], str]:
@@ -183,7 +210,7 @@ class RecommendationService:
                   log: bool = True) -> list[Recommendation]:
         request = request or RecommendationRequest()
         engine = self.engine()
-        profile = self.profile(user_id)
+        profile = self.profile(user_id, request.profile_source)
         model, model_type = self.active_model(user_id)
         recs = engine.recommender.recommend(profile, request, shown_counts=self._shown_counts(user_id),
                                             rating_model=model)
@@ -211,7 +238,7 @@ class RecommendationService:
         members = []
         for uid, weight in zip(user_ids, weights):
             model, _ = self.active_model(uid)
-            members.append(GroupMember(self.profile(uid), users.get(uid, f"#{uid}"), weight, model))
+            members.append(GroupMember(self.profile(uid, request.profile_source), users.get(uid, f"#{uid}"), weight, model))
         results = engine.group.recommend(members, request, strictness=strictness,
                                          exclude_seen_by_any=exclude_seen_by_any)
         if log and results:
@@ -253,6 +280,8 @@ class RecommendationService:
                 RecommendationLogRepository(session).log(
                     user_id, [r.to_log(i + 1) for i, r in enumerate(main)], "home", model_type)
         add("Neked ajánlott", main)
+        series = rank(RecommendationRequest(limit=per_row, context="home", media_type="tv"))
+        add("Sorozatok neked", series)
         for movie_id in profile.liked_ids[:2]:
             if cat.row(movie_id) is None:
                 continue

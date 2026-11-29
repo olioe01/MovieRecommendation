@@ -45,9 +45,27 @@ def runtime_text(minutes: Optional[int]) -> str:
     return f"{minutes // 60} ó {minutes % 60} p" if minutes >= 60 else f"{minutes} p"
 
 
+def year_text(movie) -> str:
+    if not movie.release_year:
+        return ""
+    if not getattr(movie, "is_tv", False):
+        return str(movie.release_year)
+    ended = (movie.series_status or "") in ("Ended", "Canceled")
+    end = movie.end_year if ended else None
+    if end and end != movie.release_year:
+        return f"{movie.release_year}–{end}"
+    return str(movie.release_year) if ended else f"{movie.release_year}–"
+
+
 def meta_line(movie, genres: int = 2) -> str:
-    bits = [str(movie.release_year) if movie.release_year else None,
-            " · ".join(movie.genre_names[:genres]) or None, runtime_text(movie.runtime) or None]
+    if getattr(movie, "is_tv", False):
+        seasons = f"{movie.number_of_seasons} évad" if movie.number_of_seasons else None
+        episode = f"{runtime_text(movie.runtime)}/rész" if movie.runtime else None
+        bits = ["Sorozat", year_text(movie) or None, seasons, " · ".join(movie.genre_names[:genres]) or None,
+                episode if genres > 2 else None]
+    else:
+        bits = [year_text(movie) or None, " · ".join(movie.genre_names[:genres]) or None,
+                runtime_text(movie.runtime) or None]
     return " · ".join(b for b in bits if b)
 
 
@@ -65,6 +83,8 @@ def _act(action: str, movie_id: int, title: str) -> None:
             st.session_state["pending_dialog"] = ("rate", movie_id)
         elif action == "details":
             st.session_state["pending_dialog"] = ("details", movie_id)
+        elif action == "episodes":
+            st.session_state["pending_dialog"] = ("episodes", movie_id)
         elif action == "interested":
             c.users.add_to_list(user_id, movie_id, ListType.INTERESTED)
             flash(f"Rögzítve, hogy érdekel: {title}", "👍")
@@ -89,6 +109,7 @@ def _act(action: str, movie_id: int, title: str) -> None:
 
 ACTIONS = [
     ("watched", "Megnéztem", ":material/check:"), ("rate", "Értékelem", ":material/star:"),
+    ("episodes", "Részek", ":material/checklist:"),
     ("interested", "Érdekel", ":material/thumb_up:"), ("dismissed", "Nem érdekel", ":material/block:"),
     ("watchlist", "Megnézendő", ":material/bookmark_add:"), ("similar", "Hasonló filmek", ":material/search:"),
     ("favorite", "Kedvenc", ":material/favorite:"), ("details", "Részletek", ":material/info:"),
@@ -96,7 +117,11 @@ ACTIONS = [
 
 
 def action_buttons(movie, key: str, compact: bool = False, exclude: Sequence[str] = ()) -> None:
-    actions = [a for a in ACTIONS if a[0] not in exclude]
+    tv = getattr(movie, "is_tv", False)
+    actions = [a for a in ACTIONS if a[0] not in exclude and (tv or a[0] != "episodes")]
+    if tv:  # sorozatnál a „Megnéztem” a teljes sorozatot jelenti; részenként a „Részek” alatt
+        actions = [(a, "Végignéztem" if a == "watched" else ("Hasonlók" if a == "similar" else label), icon)
+                   for a, label, icon in actions]
     if compact:
         for action, label, icon in actions:
             st.button(label, key=f"{key}_{action}", icon=icon, on_click=_act,
@@ -119,7 +144,8 @@ def poster_card_html(movie, score: Optional[float] = None, statuses: set[str] | 
         if icons:
             status = f"<div class='status-badge'>{icons}</div>"
     vote = f" · ★ {movie.vote_average:.1f}" if movie.vote_average else ""
-    return (f"<div class='poster-card'><img src='{esc(url)}' alt='{esc(movie.title)}' loading='lazy'/>{badge}{status}</div>"
+    kind = "<div class='kind-badge'>SOROZAT</div>" if getattr(movie, "is_tv", False) else ""
+    return (f"<div class='poster-card'><img src='{esc(url)}' alt='{esc(movie.title)}' loading='lazy'/>{badge}{status}{kind}</div>"
             f"<div class='card-title' title='{esc(movie.title)}'>{esc(movie.title)}</div>"
             f"<div class='card-meta'>{esc(meta_line(movie, 1))}{vote}</div>")
 

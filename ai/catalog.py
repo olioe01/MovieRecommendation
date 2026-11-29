@@ -30,6 +30,7 @@ class MovieRecord:
     keywords: tuple[int, ...] = ()
     directors: tuple[int, ...] = ()
     cast: tuple[int, ...] = ()
+    media_type: str = "movie"
 
 
 def _zscore(values: np.ndarray) -> np.ndarray:
@@ -60,9 +61,13 @@ class Catalog:
     person_names: dict[int, str] = field(default_factory=dict)
     model_name: str = ""
     signature: tuple = ()
+    media_types: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.index: dict[int, int] = {int(mid): i for i, mid in enumerate(self.ids)}
+        if len(self.media_types) != len(self.ids):  # régi hívók: a negatív azonosító sorozatot jelent
+            self.media_types = ["tv" if int(m) < 0 else "movie" for m in self.ids]
+        self.is_tv = np.array([t == "tv" for t in self.media_types], dtype=bool)
         self.genre_order: list[int] = sorted({g for gs in self.genres for g in gs})
         col = {g: j for j, g in enumerate(self.genre_order)}
         self.genre_matrix = np.zeros((len(self.ids), len(self.genre_order)), dtype=np.float32)
@@ -72,16 +77,29 @@ class Catalog:
         self._compute_quality()
 
     def _compute_quality(self) -> None:
-        """Bayes-i súlyozott közösségi értékelés (IMDb-formula) és népszerűség."""
-        votes = np.nan_to_num(self.vote_count.astype(float))
-        avg = np.nan_to_num(self.vote_average.astype(float), nan=0.0)
-        has = votes > 0
-        self.global_mean_vote = float(np.average(avg[has], weights=votes[has])) if has.any() else 6.5
-        self.min_votes = float(max(50.0, np.percentile(votes, 50))) if len(votes) else 50.0
-        weighted = (votes / (votes + self.min_votes)) * avg + (self.min_votes / (votes + self.min_votes)) * self.global_mean_vote
-        self.weighted_rating = weighted
-        self.quality_z = _zscore(weighted)
-        self.popularity_z = _zscore(np.log1p(np.nan_to_num(self.popularity.astype(float))))
+        """Bayes-i súlyozott közösségi értékelés (IMDb-formula) és népszerűség.
+
+        Filmekre és sorozatokra külön számoljuk: a sorozatok nagyságrendekkel kevesebb
+        szavazatot kapnak, közös skálán indokolatlanul rosszabbnak tűnnének."""
+        n = len(self.ids)
+        self.weighted_rating = np.zeros(n)
+        self.quality_z = np.zeros(n)
+        self.popularity_z = np.zeros(n)
+        self.global_mean_vote, self.min_votes = 6.5, 50.0
+        for group in (~self.is_tv, self.is_tv):
+            if not group.any():
+                continue
+            votes = np.nan_to_num(self.vote_count[group].astype(float))
+            avg = np.nan_to_num(self.vote_average[group].astype(float), nan=0.0)
+            has = votes > 0
+            mean_vote = float(np.average(avg[has], weights=votes[has])) if has.any() else 6.5
+            min_votes = float(max(50.0, np.percentile(votes, 50))) if len(votes) else 50.0
+            weighted = (votes / (votes + min_votes)) * avg + (min_votes / (votes + min_votes)) * mean_vote
+            self.weighted_rating[group] = weighted
+            self.quality_z[group] = _zscore(weighted)
+            self.popularity_z[group] = _zscore(np.log1p(np.nan_to_num(self.popularity[group].astype(float))))
+            if group is not self.is_tv or not (~self.is_tv).any():  # a filmek értékei az alapértelmezettek
+                self.global_mean_vote, self.min_votes = mean_vote, min_votes
 
     def __len__(self) -> int:
         return len(self.ids)
@@ -125,6 +143,7 @@ class Catalog:
             person_names=dict(person_names or {}),
             model_name=model_name,
             signature=signature,
+            media_types=[r.media_type for r in records],
         )
 
     @classmethod
@@ -161,6 +180,7 @@ class Catalog:
                 genres=tuple(genres.get(row.id, ())), keywords=tuple(keywords.get(row.id, ())),
                 directors=tuple(directors.get(row.id, ())),
                 cast=tuple(pid for _, pid in sorted(cast.get(row.id, []))[:8]),
+                media_type=row.media_type or ("tv" if row.id < 0 else "movie"),
             ))
         logger.info("Katalógus betöltve: %s film embeddinggel", len(records))
         return cls.from_records(records, genre_names, keyword_names, person_names, model_name, signature)

@@ -44,6 +44,8 @@ class RecommendationRequest:
     diversify: bool = True
     diversity: float = 0.2                # MMR: 0 = nincs, 1 = csak változatosság
     context: str = "personal"
+    media_type: str = "movie"             # mit ajánljon: "movie" | "tv" | "all"
+    profile_source: str = "all"           # milyen adatokból tanuljon: "all" | "movie" | "tv"
 
 
 @dataclass
@@ -115,6 +117,10 @@ class Recommender:
         if n == 0:
             return np.zeros(0, dtype=np.int64)
         mask = np.ones(n, dtype=bool)
+        if request.media_type == "movie":
+            mask &= ~cat.is_tv
+        elif request.media_type == "tv":
+            mask &= cat.is_tv
         excluded = set(profile.seen_ids) | set(profile.dismissed) | set(request.exclude_ids)
         if not request.include_watchlist:
             excluded |= profile.watchlist
@@ -415,10 +421,12 @@ class Recommender:
         seed = cat.row(movie_id)
         if seed is None:
             return []
+        media = "tv" if cat.is_tv[seed] else "movie"  # filmhez filmet, sorozathoz sorozatot
         request = RecommendationRequest(limit=limit, diversify=False, context="similar",
-                                        exclude_ids=frozenset({movie_id}))
+                                        exclude_ids=frozenset({movie_id}), media_type=media)
         if profile is None:
-            rows = np.array([r for r in range(len(cat)) if r != seed], dtype=np.int64)
+            rows = np.array([r for r in range(len(cat)) if r != seed and cat.is_tv[r] == cat.is_tv[seed]],
+                            dtype=np.int64)
             sims = cat.vectors[rows] @ cat.vectors[seed]
             order = np.argsort(-sims)[:limit]
             return [self._similar_item(seed, int(rows[j]), float(sims[j]), None, float(_z(sims)[j])) for j in order]

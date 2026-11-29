@@ -75,13 +75,13 @@ if web_auth.web_mode():  # weboldal: bejelentkezés kötelező (jelszó + e-mail
 PAGES = {
     "home": st.Page("views/home.py", title="Főoldal", icon=":material/home:", default=True),
     "recommended": st.Page("views/recommended.py", title="Neked ajánlott", icon=":material/auto_awesome:"),
-    "search": st.Page("views/search.py", title="Filmkereső", icon=":material/search:"),
-    "rate": st.Page("views/rate.py", title="Filmek értékelése", icon=":material/star:"),
-    "watched": st.Page("views/watched.py", title="Megnézett filmek", icon=":material/movie:"),
+    "search": st.Page("views/search.py", title="Kereső", icon=":material/search:"),
+    "rate": st.Page("views/rate.py", title="Értékelés", icon=":material/star:"),
+    "watched": st.Page("views/watched.py", title="Megnézett", icon=":material/movie:"),
     "favorites": st.Page("views/favorites.py", title="Kedvencek", icon=":material/favorite:"),
-    "watchlist": st.Page("views/watchlist.py", title="Megnézendő filmek", icon=":material/bookmark:"),
+    "watchlist": st.Page("views/watchlist.py", title="Megnézendő", icon=":material/bookmark:"),
     "mood": st.Page("views/mood.py", title="Hangulatalapú ajánlás", icon=":material/theater_comedy:"),
-    "group": st.Page("views/group.py", title="Közös filmnézés", icon=":material/group:"),
+    "group": st.Page("views/group.py", title="Közös nézés", icon=":material/group:"),
     "profiles": st.Page("views/profiles.py", title="Profilok", icon=":material/groups:"),
     "statistics": st.Page("views/statistics.py", title="Statisztikák", icon=":material/bar_chart:"),
     "settings": st.Page("views/settings.py", title="Beállítások", icon=":material/settings:"),
@@ -117,7 +117,7 @@ with st.sidebar:
                     except UserServiceError as exc:
                         st.error(str(exc))
     counts = container.movies.counts()
-    st.caption(f"{counts['total']} film · {counts['embedded']} ajánlásra kész"
+    st.caption(f"{counts['movies']} film · {counts['series']} sorozat · {counts['embedded']} ajánlásra kész"
                + ("" if container.online else " · offline (nincs TMDB-kulcs)"))
     render_sync_status()
 

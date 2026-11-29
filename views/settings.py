@@ -82,14 +82,16 @@ with tabs[2]:
         st.info("TMDB-kulcs nélkül új filmeket nem lehet letölteni (közös adatbázissal a meglévők így is "
                 "használhatók).")
     else:
-        st.markdown("A lista oldalanként 20 filmet tartalmaz. Az import **folytatható**: a következő futás onnan "
+        st.markdown("A lista oldalanként 20 filmet vagy sorozatot tartalmaz (a „Sorozatok: …” források "
+                    "sorozatokat töltenek le). Az import **folytatható**: a következő futás onnan "
                     "indul, ahol az előző abbahagyta. Meglévő filmek nem duplikálódnak, a részletes adatokat "
                     "csak a hiányzó filmekhez kérjük le.")
         with st.form("import_form"):
             col1, col2 = st.columns(2)
             source = col1.selectbox("Forrás", list(LIST_SOURCES), format_func=lambda s: LIST_SOURCES[s]["label"])
             pages = col2.number_input("Oldalak száma ebben a futásban", 1, 500, 25,
-                                      help="25 oldal ≈ 500 film. A TMDB legfeljebb 500 oldalt ad forrásonként.")
+                                      help="25 oldal ≈ 500 film/sorozat. A TMDB legfeljebb 500 oldalt ad forrásonként. "
+                                           "A sorozatok részeit nem itt, hanem első megnyitáskor töltjük le.")
             embed_after = st.checkbox("Import után embeddingek generálása", value=True)
             run = st.form_submit_button("Import indítása / folytatása", type="primary")
         if run:
@@ -100,7 +102,7 @@ with tabs[2]:
 
             try:
                 report = c.importer.run_import(source, int(pages), progress=on_progress)
-                st.success(f"Kész: {report.pages_fetched} oldal, {report.new_movies} új film, "
+                st.success(f"Kész: {report.pages_fetched} oldal, {report.new_movies} új elem, "
                            f"{report.details_fetched} részletes adatlap. API-hívások összesen: {report.api_requests}.")
                 if report.errors:
                     with st.expander(f"{len(report.errors)} hiba"):

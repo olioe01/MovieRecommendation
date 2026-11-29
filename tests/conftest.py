@@ -81,21 +81,70 @@ def make_movies(per_cluster: int = 12) -> dict[int, dict]:
     return movies
 
 
+TV_GENRES = {10759: "Action & Adventure", 10765: "Sci-Fi & Fantasy", 10764: "Reality", 10762: "Kids",
+             10763: "News", 10766: "Soap", 10767: "Talk", 18: "Drama", 9648: "Mystery"}
+
+
+def make_shows() -> dict[int, dict]:
+    """Két sorozat: egy befejezett sci-fi (2 évad) és egy még futó krimi (2 évad, az utolsó rész a jövőben)."""
+    shows = {
+        77: {"id": 77, "name": "Space Saga", "original_name": "Space Saga", "original_language": "en",
+             "first_air_date": "2015-01-10", "last_air_date": "2017-05-01", "status": "Ended",
+             "overview": "Űrsorozat", "vote_average": 8.4, "vote_count": 900, "popularity": 80.0,
+             "poster_path": "/s77.jpg", "backdrop_path": None, "adult": False,
+             "genres": [{"id": 10765, "name": "Sci-Fi & Fantasy"}, {"id": 18, "name": "Dráma"}],
+             "genre_ids": [10765, 18], "episode_run_time": [50], "number_of_seasons": 2, "number_of_episodes": 5,
+             "created_by": [{"id": 903, "name": "Director scifi"}],
+             "keywords": {"results": [{"id": 7, "name": "space"}]},
+             "credits": {"cast": [{"id": 2030, "name": "Actor scifi 0", "order": 0, "character": "Captain"}]},
+             "external_ids": {"imdb_id": "tt77"},
+             "seasons": [{"season_number": 0}, {"season_number": 1}, {"season_number": 2}],
+             "translations": {"translations": [{"iso_639_1": "en", "data": {
+                 "name": "Space Saga", "overview": "A space robots future planet alien spaceship series"}}]},
+             "episodes": {1: [(1, "2015-01-10", 8.1), (2, "2015-01-17", 8.6), (3, "2015-01-24", 9.2)],
+                          2: [(1, "2017-04-24", 8.8), (2, "2017-05-01", 9.5)]}},
+        88: {"id": 88, "name": "Murder Lane", "original_name": "Murder Lane", "original_language": "en",
+             "first_air_date": "2022-03-01", "last_air_date": "2099-01-01", "status": "Returning Series",
+             "overview": "Krimisorozat", "vote_average": 7.9, "vote_count": 300, "popularity": 40.0,
+             "poster_path": "/s88.jpg", "backdrop_path": None, "adult": False,
+             "genres": [{"id": 9648, "name": "Rejtély"}, {"id": 18, "name": "Dráma"}],
+             "genre_ids": [9648, 18], "episode_run_time": [], "number_of_seasons": 2, "number_of_episodes": 4,
+             "last_episode_to_air": {"runtime": 42}, "created_by": [],
+             "keywords": {"results": [{"id": 4, "name": "serial killer"}]},
+             "credits": {"cast": []}, "external_ids": {},
+             "seasons": [{"season_number": 1}, {"season_number": 2}],
+             "translations": {"translations": [{"iso_639_1": "en", "data": {
+                 "name": "Murder Lane", "overview": "A killer twist detective murder paranoia suspense series"}}]},
+             "episodes": {1: [(1, "2022-03-01", 7.5), (2, "2022-03-08", 0.0)],
+                          2: [(1, "2024-01-01", 8.0), (2, "2099-01-01", 0.0)]}},
+    }
+    return shows
+
+
 class FakeTMDBClient:
     language = "hu-HU"
 
-    def __init__(self, movies=None, per_page: int = 20) -> None:
+    def __init__(self, movies=None, per_page: int = 20, shows=None) -> None:
         self.movies = movies or make_movies()
+        self.shows = shows if shows is not None else make_shows()
+        self.season_calls: list[tuple[int, int]] = []
         self.per_page = per_page
         self.request_count = 0
         self.detail_calls: list[int] = []
         self.list_calls: list[tuple[str, int]] = []
         self.fail_pages: set[int] = set()
 
-    def genres(self, language=None):
+    def genres(self, language=None, media="movie"):
         self.request_count += 1
+        if media == "tv":
+            return [{"id": g, "name": n} for g, n in TV_GENRES.items()]
         names = GENRES_EN if language and language.startswith("en") else GENRES_HU
         return [{"id": g, "name": n} for g, n in names.items()]
+
+    def _tv_item(self, show):
+        return {k: show[k] for k in ("id", "name", "original_name", "first_air_date", "overview", "vote_average",
+                                     "vote_count", "popularity", "poster_path", "backdrop_path",
+                                     "original_language", "adult", "genre_ids")}
 
     def movie_list(self, source, page):
         from services.tmdb_service import TMDBError
@@ -104,6 +153,9 @@ class FakeTMDBClient:
         self.list_calls.append((source, page))
         if page in self.fail_pages:
             raise TMDBError("szimulált hiba")
+        if source.startswith("tv_"):
+            return {"page": page, "total_pages": 1,
+                    "results": [self._tv_item(s) for s in self.shows.values()] if page == 1 else []}
         ids = sorted(self.movies)
         total_pages = (len(ids) + self.per_page - 1) // self.per_page
         chunk = ids[(page - 1) * self.per_page: page * self.per_page]
@@ -119,6 +171,27 @@ class FakeTMDBClient:
         if movie_id not in self.movies:
             raise TMDBNotFound(str(movie_id))
         return self.movies[movie_id]
+
+    def tv_details(self, tv_id):
+        self.request_count += 1
+        if tv_id not in self.shows:
+            raise TMDBNotFound(str(tv_id))
+        return {k: v for k, v in self.shows[tv_id].items() if k != "episodes"}
+
+    def tv_season(self, tv_id, season_number):
+        self.request_count += 1
+        self.season_calls.append((tv_id, season_number))
+        episodes = self.shows[tv_id]["episodes"].get(season_number)
+        if episodes is None:
+            raise TMDBNotFound(f"{tv_id}/{season_number}")
+        return {"season_number": season_number, "episodes": [
+            {"season_number": season_number, "episode_number": n, "name": f"Rész {n}", "air_date": d,
+             "runtime": 45, "vote_average": v, "vote_count": 10 if v else 0} for n, d, v in episodes]}
+
+    def search_tv(self, query, page=1):
+        self.request_count += 1
+        q = query.lower()
+        return {"results": [self._tv_item(s) for s in self.shows.values() if q in s["name"].lower()]}
 
     def search_movies(self, query, page=1, year=None):
         self.request_count += 1
