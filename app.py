@@ -15,7 +15,42 @@ import streamlit as st  # noqa: E402
 
 st.set_page_config(page_title="Filmajánló", page_icon="🎬", layout="wide", initial_sidebar_state="expanded")
 
+
+def _restart_if_updated() -> None:
+    """Ha futás közben frissültek a program fájljai, a memóriában lévő régi modulok nem illenek az új
+    oldalakhoz (pl. KeyError). Ilyenkor nem dobunk hibát, hanem újraindítjuk a programot."""
+    from core.version import APP_VERSION  # a futó folyamat betöltéskori verziója
+
+    try:
+        on_disk = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        return
+    if not on_disk or on_disk == APP_VERSION:
+        return
+    launcher = ROOT / "Filmajanlo.cmd"
+    st.title("A Filmajánló frissült")
+    if os.name == "nt" and launcher.exists():
+        import subprocess
+
+        st.info(f"Új verzió: v{APP_VERSION} → v{on_disk}. A program újraindul, és pár másodperc múlva új lapon "
+                "megnyílik. Ezt a lapot bezárhatod.")
+        if not st.session_state.get("_restarting"):
+            st.session_state["_restarting"] = True
+            subprocess.Popen(  # a régi folyamat kilépése után indítja az újat (felszabadul a port)
+                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
+                 f"Start-Sleep -Seconds 3; Start-Process -FilePath '{launcher}' -WorkingDirectory '{ROOT}'"],
+                creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            import threading
+
+            threading.Timer(1.0, lambda: os._exit(0)).start()
+    else:
+        st.info(f"Új verzió: v{APP_VERSION} → v{on_disk}. Zárd be a programot, és indítsd újra.")
+    st.stop()
+
+
 import os  # noqa: E402
+
+_restart_if_updated()
 
 try:  # felhős tárhely (Streamlit Cloud): a Secrets értékei környezeti változóként is elérhetők legyenek
     for _key, _value in st.secrets.items():

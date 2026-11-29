@@ -7,6 +7,18 @@ $Repo = 'olioe01/MovieRecommendation'
 $Branch = 'main'
 $AppDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
+# Ha a program egy korábbi példánya még fut (pl. nyitva maradt az ablaka), leállítjuk: különben
+# foglalt marad a port, és a régi folyamat a frissített fájlokkal hibásan működne.
+try {
+    $venv = (Join-Path $AppDir '.venv') + '\*'
+    Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction Stop |
+        Where-Object { $_.ExecutablePath -like $venv } |
+        ForEach-Object {
+            Write-Host 'Korábban elindított Filmajánló leállítása...'
+            & taskkill.exe /PID $_.ProcessId /T /F | Out-Null
+        }
+} catch { }
+
 function Get-Ver([string]$text) {
     try { return [version](($text -replace '[^0-9.]', '').Trim('.')) } catch { return [version]'0.0' }
 }

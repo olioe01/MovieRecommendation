@@ -85,3 +85,15 @@ def test_tracker_grid_click_marks_up_to(ui):
     assert len(c.series.watched(user.id, SPACE)) == 5
     step(lambda: at.button(key=f"{key}_clear").click())
     assert c.series.watched(user.id, SPACE) == set()
+
+
+def test_stale_process_after_update_shows_restart_instead_of_error(ui, monkeypatch):
+    """Ha a futó folyamat régebbi verziójú, mint a lemezen lévő fájlok, nem dob hibát (pl. KeyError),
+    hanem újraindítást kér. (A tesztkörnyezetben nincs Filmajanlo.cmd, így nem indít újra semmit.)"""
+    at, _, _ = ui
+    import core.version
+
+    monkeypatch.setattr(core.version, "APP_VERSION", "0.0.1")
+    _ok(at.run())
+    assert at.title[0].value == "A Filmajánló frissült"
+    assert "0.0.1" in at.info[0].value
