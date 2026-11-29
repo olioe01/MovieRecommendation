@@ -46,21 +46,6 @@ div[class*="st-key-hrow_"] [data-testid="stHorizontalBlock"]::-webkit-scrollbar-
 .kind-badge {{ position: absolute; bottom: 6px; left: 6px; background: rgba(0,0,0,.8); color: #fff;
   border-left: 3px solid var(--accent); font-size: .62rem; font-weight: 700; letter-spacing: .06em; padding: 1px 6px; }}
 
-/* Sorozatrészek hőtérképe (évadok oszlopokban, részek sorokban) */
-.ep-wrap {{ overflow-x: auto; padding-bottom: .4rem; }}
-.ep-grid {{ border-collapse: separate; border-spacing: 5px; margin: 0 auto 0 0; }}
-.ep-grid th {{ color: var(--muted); font-weight: 500; font-size: .72rem; text-align: center; padding: 0 2px; }}
-.ep-grid td.ep-cell {{ width: 58px; min-width: 58px; height: 34px; border-radius: 5px; text-align: center;
-  font-weight: 700; font-size: .95rem; color: #111; position: relative; border: 2px solid transparent; }}
-.ep-grid td.ep-none {{ background: transparent; }}
-.ep-grid td.ep-unaired {{ background: #2a2a2a; color: #777; font-weight: 500; font-size: .7rem; }}
-.ep-grid td.ep-seen {{ border-color: #fff; box-shadow: 0 0 0 1px #000 inset; }}
-.ep-grid td.ep-seen::after {{ content: "✓"; position: absolute; top: -2px; right: 3px; font-size: .62rem; color: #fff;
-  text-shadow: 0 0 2px #000; }}
-.ep-grid td.ep-next {{ border: 2px dashed var(--accent); }}
-.ep-grid td.ep-unseen {{ opacity: .55; }}
-.ep-legend {{ color: var(--muted); font-size: .76rem; margin: .2rem 0 .6rem 0; }}
-
 .card-title {{ font-weight: 650; font-size: .86rem; line-height: 1.15rem; margin-top: .35rem;
   overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   min-height: 2.3rem; }}

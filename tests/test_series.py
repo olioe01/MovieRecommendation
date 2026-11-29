@@ -232,3 +232,49 @@ def test_migration_adds_series_columns_to_old_database(tmp_path):
         conn.execute(text("SELECT season_number FROM episodes")).all()
         conn.execute(text("SELECT season_number FROM episode_progress")).all()
     db.dispose()
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("S3E5", (3, 5)), ("s03e05", (3, 5)), ("3x5", (3, 5)), ("3 5", (3, 5)), ("3/5", (3, 5)),
+    ("3. évad 5. rész", (3, 5)), ("S10 E12", (10, 12)), ("5", None), ("abc", None), ("", None)])
+def test_parse_position(text, expected):
+    from services.series_service import parse_position
+
+    assert parse_position(text) == expected
+
+
+def test_quick_progress_actions(with_series):
+    c = with_series
+    user = c.users.create_user("Oli")
+    assert c.series.advance(user.id, SPACE) == [(1, 1)]               # +1 rész (a részek maguktól letöltődnek)
+    assert c.series.advance(user.id, SPACE, 3) == [(1, 2), (1, 3), (2, 1)]  # +3, évadhatáron át
+    assert c.series.advance(user.id, SPACE, 10) == [(2, 2)]           # csak ami még megjelent
+    assert c.series.advance(user.id, SPACE) == []
+    assert c.series.progress(user.id, SPACE).finished
+
+    c.series.mark_position(user.id, SPACE, "s1e2")
+    assert c.series.watched(user.id, SPACE) == {(1, 1), (1, 2)}
+    assert c.series.finish_season(user.id, SPACE) == 1
+    assert c.series.watched(user.id, SPACE) == {(1, 1), (1, 2), (1, 3)}
+    assert c.series.finish_season(user.id, SPACE) == 2
+    assert c.series.finish_season(user.id, SPACE) is None
+
+    assert c.series.toggle_episode(user.id, SPACE, 2, 1) is False
+    assert (2, 1) not in c.series.watched(user.id, SPACE)
+    assert c.series.toggle_episode(user.id, SPACE, 2, 1) is True
+
+    with pytest.raises(ValueError, match="évad"):
+        c.series.mark_position(user.id, SPACE, "S9E1")
+    with pytest.raises(ValueError, match="3 rész"):
+        c.series.mark_position(user.id, SPACE, "1x7")
+    with pytest.raises(ValueError):
+        c.series.mark_position(user.id, SPACE, "valami")
+
+
+def test_advance_skips_unaired_and_respects_gaps(with_series):
+    c = with_series
+    user = c.users.create_user("Oli")
+    c.series.episodes(MURDER)
+    c.series.set_watched(user.id, MURDER, {(1, 2)})
+    # a legutóbb látott (S1E2) után folytatja; a jövőbeli S2E2 kimarad
+    assert c.series.advance(user.id, MURDER, 5) == [(2, 1)]

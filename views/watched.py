@@ -1,8 +1,8 @@
 import pandas as pd
 import streamlit as st
 
-from components.episodes import render_episode_tracker
-from components.movie_card import PLACEHOLDER, esc, meta_line, render_grid
+from components.episodes import render_series_list
+from components.movie_card import render_grid
 from components.state import get_container, require_user
 from core.constants import ASPECT_LABELS, ListType
 
@@ -64,49 +64,7 @@ with tab_unrated:
         st.info("Nincs értékelés nélküli megnézett film vagy sorozat.")
 
 with tab_series:
-    st.caption("Pipáld, melyik részig jutottál – évadonként vagy részenként. Részt nem lehet értékelni, csak a "
-               "teljes sorozatot; a megnézett részek aránya viszont az ajánlót is tanítja.")
-    with st.expander("Új sorozat követése", icon=":material/add:", expanded=not series_progress):
-        q = st.text_input("Sorozat címe", key="track_query", placeholder="pl. Trónok harca, Breaking Bad…")
-        if q:
-            found = c.movies.search(query=q, limit=15, media_type="tv")
-            if not found and c.online and st.button("Keresés a TMDB-n", key="track_online"):
-                with st.spinner("Keresés…"):
-                    found = [m for m in c.movies.search_online(q, media="tv") if m.is_tv]
-                    c.embeddings.generate_missing(limit=30)
-            if found:
-                labels = {m.id: f"{m.title} ({meta_line(m, 1)})" for m in found}
-                pick = st.selectbox("Találatok", list(labels), format_func=labels.get, key="track_pick")
-                if st.button("Megnyitás", icon=":material/checklist:", type="primary", key="track_open"):
-                    st.session_state["track_series"] = pick
-            else:
-                st.info("Nincs ilyen sorozat a helyi adatbázisban." + (" Próbáld a TMDB-keresést!" if c.online else ""))
-
-    selected = st.session_state.get("track_series")
-    listed = {p.series.id for p in series_progress}
-    if selected and selected not in listed:  # most kezdett (még pipa nélküli) sorozat
-        movie = c.movies.get_movie(selected)
-        if movie is not None:
-            with st.container(border=True):
-                st.subheader(movie.title)
-                render_episode_tracker(selected, key=f"track_{selected}")
-    for p in series_progress:
-        s_movie = p.series
-        with st.container(border=True):
-            img, info, act = st.columns([1, 6, 2], vertical_alignment="center")
-            img.markdown(f"<div class='poster-card'><img src='{esc(s_movie.poster_url('w154') or PLACEHOLDER)}'/>"
-                         "</div>", unsafe_allow_html=True)
-            with info:
-                status = "✓ Végignézve" if p.finished else (
-                    f"Következő: S{p.next_episode[0]} E{p.next_episode[1]}" if p.next_episode else "")
-                st.markdown(f"**{esc(s_movie.title)}** <span style='color:#a3a3a3'>· {esc(meta_line(s_movie, 1))}"
-                            f"</span><br>{status}", unsafe_allow_html=True)
-                st.progress(p.fraction, text=f"{p.watched}/{p.aired} rész ({p.fraction:.0%})")
-            is_open = selected == s_movie.id
-            if act.button("Bezárás" if is_open else "Részek", key=f"track_{s_movie.id}",
-                          icon=":material/expand_less:" if is_open else ":material/checklist:", width="stretch",
-                          type="primary" if is_open else "secondary"):
-                st.session_state["track_series"] = None if is_open else s_movie.id
-                st.rerun()
-            if is_open:
-                render_episode_tracker(s_movie.id, key=f"track_{s_movie.id}")
+    st.markdown("A sorozatok haladását a **Sorozataim** oldalon rögzítheted: +1 rész, több rész egyszerre, "
+                "évad végéig, vagy egy kattintás a részek rácsán.")
+    st.page_link("views/series.py", label="Sorozataim megnyitása", icon=":material/live_tv:")
+    render_series_list("wat")

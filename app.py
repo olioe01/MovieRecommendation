@@ -78,6 +78,7 @@ PAGES = {
     "search": st.Page("views/search.py", title="Kereső", icon=":material/search:"),
     "rate": st.Page("views/rate.py", title="Értékelés", icon=":material/star:"),
     "watched": st.Page("views/watched.py", title="Megnézett", icon=":material/movie:"),
+    "series": st.Page("views/series.py", title="Sorozataim", icon=":material/live_tv:"),
     "favorites": st.Page("views/favorites.py", title="Kedvencek", icon=":material/favorite:"),
     "watchlist": st.Page("views/watchlist.py", title="Megnézendő", icon=":material/bookmark:"),
     "mood": st.Page("views/mood.py", title="Hangulatalapú ajánlás", icon=":material/theater_comedy:"),

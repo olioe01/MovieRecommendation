@@ -293,6 +293,10 @@ súlyozott átlagos elégedettség
 * **Részek:** az `episodes` tábla évadonként, a rész TMDB-értékelésével; csak akkor töltődik le, amikor
   először megnyitod a sorozat részeit (futó sorozatnál naponta frissül). A különkiadások (0. évad)
   kimaradnak.
+* **Gyors rögzítés (Sorozataim oldal):** „+1 rész”, „Több rész…” (N rész egyszerre), „Évad végéig”,
+  szöveges „Hol tartasz?” (`S3E5`, `3x5`, `3 5`), és a részek kattintható, értékelés szerint színezett
+  rácsa: egy kattintás = „idáig láttam” (újra kattintva egyet visszalép), vagy „csak ezt (ki/be)” mód.
+  A főoldalon „Folytasd a sorozataidat” sor.
 * **Haladás:** az `episode_progress` tábla a megnézett részeket tárolja profilonként. Részt **nem
   lehet értékelni**, csak a teljes sorozatot. Ha minden megjelent részt láttál, a sorozat a
   „Megnézett” listára kerül.

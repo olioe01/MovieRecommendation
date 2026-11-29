@@ -37,6 +37,9 @@ for index, (title, recs) in enumerate(sections):
     score_by_id = {r.movie_id: r.score for r in recs}
     render_row(title, movies, key=f"home{index}", scores=[score_by_id.get(m.id) for m in movies], statuses=statuses)
 
+continuing = [p.series for p in c.series.user_progress(user.id) if not p.finished][:15]
+render_row("Folytasd a sorozataidat", continuing, key="home_continue", statuses=statuses)
+
 watchlist = c.users.list_movies(user.id, ListType.WATCHLIST)[:15]
 render_row("Megnézendő listád", watchlist, key="home_watchlist", statuses=statuses)
 
