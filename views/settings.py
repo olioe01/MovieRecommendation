@@ -36,12 +36,10 @@ with tabs[0]:
                     st.rerun()
                 except UserServiceError as exc:
                     st.error(str(exc))
-            confirm = col3.checkbox("Törlés", key=f"delc_{u.id}")
-            if confirm and col3.button("Megerősítem", key=f"del_{u.id}", type="primary"):
-                c.users.delete_user(u.id)
-                st.session_state.pop("_select_user", None)
-                flash(f"„{u.name}” profil törölve.", "🗑️")
-                st.rerun()
+            with col3:
+                from components.profile_delete import delete_profile_popover
+
+                delete_profile_popover(u.id, u.name, key=f"set_{u.id}")
 
 # --- Ízlés --------------------------------------------------------------------------
 with tabs[1]:

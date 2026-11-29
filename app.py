@@ -36,10 +36,15 @@ def _restart_if_updated() -> None:
                 "megnyílik. Ezt a lapot bezárhatod.")
         if not st.session_state.get("_restarting"):
             st.session_state["_restarting"] = True
-            subprocess.Popen(  # a régi folyamat kilépése után indítja az újat (felszabadul a port)
-                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
-                 f"Start-Sleep -Seconds 3; Start-Process -FilePath '{launcher}' -WorkingDirectory '{ROOT}'"],
-                creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            command = ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
+                       f"Start-Sleep -Seconds 3; Start-Process -FilePath '{launcher}' -WorkingDirectory '{ROOT}'"]
+            # CREATE_NO_WINDOW (nem DETACHED_PROCESS: konzol nélkül a PowerShell el sem indul)
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            try:  # a régi folyamat kilépése után indítja az újat (felszabadul a port); a job-ból kiléptetve,
+                # hogy a régi folyamattal együtt ne álljon le
+                subprocess.Popen(command, creationflags=flags | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0))
+            except OSError:  # a job nem engedi a kiléptetést
+                subprocess.Popen(command, creationflags=flags)
             import threading
 
             threading.Timer(1.0, lambda: os._exit(0)).start()

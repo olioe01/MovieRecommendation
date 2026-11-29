@@ -2,6 +2,8 @@ import pandas as pd
 import streamlit as st
 
 from components.movie_card import esc
+from components.auth import web_mode
+from components.profile_delete import delete_profile_popover
 from components.state import current_user_id, get_container
 
 c = get_container()
@@ -53,6 +55,8 @@ for start in range(0, len(summaries), per_row):
             if s["id"] != active:
                 st.button("Átváltás erre a profilra", key=f"switch_{s['id']}", on_click=switch_to,
                           args=(s["id"],), icon=":material/swap_horiz:", width="stretch")
+            if not web_mode():  # a weboldalon a profilok a fiókokhoz tartoznak
+                delete_profile_popover(s["id"], s["name"], key=f"prof_{s['id']}")
 
 if ratings.empty:
     st.info("Még senki nem értékelt filmet.")

@@ -72,6 +72,25 @@ def set_meta(db: Database, key: str, value: str) -> None:
             continue
 
 
+DELETED_PREFIX = "deleted_profile:"
+
+
+def mark_profile_deleted(db: Database, name: str) -> None:
+    """Törölt profil jelölése: a szinkron a régebbi helyi példányait nem viszi vissza."""
+    set_meta(db, f"{DELETED_PREFIX}{name.lower()}", utcnow().isoformat())
+
+
+def deleted_profiles(conn: Connection) -> dict[str, datetime]:
+    out = {}
+    for key, value in conn.execute(select(_META.c.key, _META.c.value)
+                                   .where(_META.c.key.like(f"{DELETED_PREFIX}%"))).all():
+        try:
+            out[key[len(DELETED_PREFIX):]] = datetime.fromisoformat(value)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 ENV_PREFIX = "env:"
 # Az adatbázisban tárolható beállítások (a weboldal e-mail-küldése és profil-hozzárendelése).
 DB_ENV_KEYS = {"PROFILE_CLAIMS", "MAIL_FROM", "MAIL_FROM_NAME", "SMTP_HOST", "SMTP_PORT", "SMTP_USER",
@@ -279,7 +298,12 @@ def merge_database(source: Database, target: Database, since: Optional[datetime]
         target_users = {name: uid for uid, name in dst.execute(select(users.c.id, users.c.name))}
         user_map: dict[int, int] = {}
         created_users: set[int] = set()
+        deleted = deleted_profiles(dst)
         for row in _rows(src, users):
+            deleted_at = deleted.get((row["name"] or "").lower())
+            if row["name"] not in target_users and deleted_at is not None and (
+                    row.get("created_at") is None or row["created_at"] <= deleted_at):
+                continue  # a közösből törölt profil régi helyi példánya: nem hozzuk vissza
             if row["name"] in target_users:
                 tid = target_users[row["name"]]
                 current = dst.execute(select(users.c.onboarding_completed, users.c.preferences)

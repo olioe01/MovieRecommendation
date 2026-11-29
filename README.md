@@ -18,6 +18,7 @@ első letöltése (Hugging Face) használ. GPU nem kell.
 | Hangulat | 12 hangulat csúszkákkal + magyar szabadszöveges kérés helyi értelmezése, keverve a tanult ízléssel |
 | Közös filmnézés | 2+ profil, résztvevőnkénti súly, „misery penalty” és vétó a valakinek várhatóan nem tetsző filmekre |
 | Tanítható modell | Random Forest Regressor, amely csak akkor aktiválódik, ha keresztvalidációban mérhetően jobb az alapmodellnél |
+| Profiltörlés | A Profilok oldalon (és a Beállításokban) **csak jelszóval**; a jelszónak csak a sózott PBKDF2-hash-e van a kódban (`core/profile_guard.py`, felülírható a `PROFILE_DELETE_PASSWORD_HASH` változóval). A törölt profilt a szinkron más gépek régi helyi adataiból sem hozza vissza |
 | Profilok | Az összes profil áttekintése, kinek mi tetszett, kereshető és szűrhető lista (profil, műfaj, pontszám, kedvenc, vélemény), filmenkénti összehasonlítás |
 | Statisztikák | Megfigyelt vs. becsült preferenciák, eloszlás, kedvenc műfajok/rendezők/színészek/témák, ajánlások eredményessége, ízlésprofil változása |
 | Adatmozgatás | Profil export/import (JSON), értékelések (CSV), teljes filmkatalógus (JSON/CSV) |

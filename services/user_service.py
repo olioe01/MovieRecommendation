@@ -68,10 +68,26 @@ class UserService:
             if user:
                 user.name = new_name
 
-    def delete_user(self, user_id: int) -> None:
+    def delete_user(self, user_id: int, password: Optional[str]) -> str:
+        """Profil végleges törlése (értékelések, listák, haladás is) – csak a törlési jelszóval.
+        Visszatér: a törölt profil neve."""
+        from core.profile_guard import check_delete_password
+
+        if not check_delete_password(password):
+            raise UserServiceError("Hibás jelszó – a profil nem lett törölve.")
         with self.db.session() as session:
-            UserRepository(session).delete(user_id)
+            repo = UserRepository(session)
+            user = repo.get(user_id)
+            if user is None:
+                raise UserServiceError("A profil nem található.")
+            name = user.name
+            repo.delete(user_id)
+        from database.sync import mark_profile_deleted
+
+        mark_profile_deleted(self.db, name)  # a szinkron ne hozza vissza más gépek helyi adataiból
+        logger.info("Profil törölve: %s (#%s)", name, user_id)
         self._changed(user_id)
+        return name
 
     def set_onboarding_completed(self, user_id: int, value: bool = True) -> None:
         with self.db.session() as session:
