@@ -91,6 +91,13 @@ def _m007_series(conn: Connection) -> None:
         model.__table__.create(conn, checkfirst=True)
 
 
+def _m008_sync_snapshot(conn: Connection) -> None:
+    # Helyi-első működés: a felhőbe csak a felhasználói adatok kerülnek, ez a lenyomatuk.
+    from database.models import SyncSnapshot
+
+    SyncSnapshot.__table__.create(conn, checkfirst=True)
+
+
 MIGRATIONS: list[Migration] = [
     Migration(1, "Kezdeti séma", _m001_initial),
     Migration(2, "Teljesítmény-indexek", _m002_indexes),
@@ -99,6 +106,7 @@ MIGRATIONS: list[Migration] = [
     Migration(5, "Programverzió és szinkronállapot tárolása", _m005_app_meta),
     Migration(6, "Webes fiókok, belépési kódok, munkamenetek", _m006_accounts),
     Migration(7, "Sorozatok, részek és nézési haladás", _m007_series),
+    Migration(8, "Felhős szinkron lenyomata (helyi-első működés)", _m008_sync_snapshot),
 ]
 
 

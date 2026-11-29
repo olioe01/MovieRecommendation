@@ -25,17 +25,21 @@ def _test_tmdb(values: dict[str, str]) -> None:
 
 
 def _test_database(url: str) -> dict[str, int]:
-    from sqlalchemy import text
+    """Csak a kapcsolatot ellenőrzi (a felhőbe a program csak a kis szinkrontáblát hozza létre)."""
+    from sqlalchemy import inspect, text
 
     from database.connection import Database
 
     db = Database(url)
     try:
-        db.init()
         with db.engine.connect() as conn:
-            movies = conn.execute(text("SELECT COUNT(*) FROM movies")).scalar() or 0
-            users = conn.execute(text("SELECT COUNT(*) FROM users")).scalar() or 0
-        return {"movies": movies, "users": users}
+            users = 0
+            if inspect(conn).has_table("sync_records"):
+                users = conn.execute(text("SELECT COUNT(*) FROM sync_records "
+                                          "WHERE entity = 'user' AND NOT deleted")).scalar() or 0
+            elif inspect(conn).has_table("users"):
+                users = conn.execute(text("SELECT COUNT(*) FROM users")).scalar() or 0
+        return {"users": users}
     finally:
         db.dispose()
 
@@ -57,9 +61,9 @@ def render_connection_forms(expanded: bool = True) -> None:
     st.markdown("#### Honnan jöjjenek a filmek?")
     col_a, col_b = st.columns(2)
     with col_a.container(border=True):
-        st.markdown("**A) Közös adatbázis** – ha kaptál címet valakitől. Rögtön látod a filmeket, profilokat "
-                    "és értékeléseket, és amit itt csinálsz, az nála is megjelenik. Az ezen a gépen eddig létrehozott "
-                    "profilok és értékelések automatikusan átkerülnek.")
+        st.markdown("**A) Közös adatbázis** – ha kaptál címet valakitől. A profilok és az értékelések "
+                    "szinkronizálódnak (amit itt értékelsz, az nála is megjelenik); a filmek minden gépen helyben "
+                    "vannak, a felhőbe csak ez a pár adat kerül.")
         with st.form("wizard_db", border=False):
             url = st.text_input("Közös adatbázis címe", type="password",
                                 placeholder="postgresql://…neon.tech/neondb?sslmode=require")
@@ -75,8 +79,8 @@ def render_connection_forms(expanded: bool = True) -> None:
                             st.error(f"Nem sikerült kapcsolódni: {type(exc).__name__}. Ellenőrizd a címet.")
                         else:
                             _apply({"DATABASE_URL": url})
-                            flash(f"Csatlakozva a közös adatbázishoz: {info['movies']} film, "
-                                  f"{info['users']} profil. Ugyanezt a címet add meg a másik gépen is.", "🔗")
+                            flash(f"Csatlakozva a közös adatbázishoz: {info['users']} profil. "
+                                  "Ugyanezt a címet add meg a másik gépen is.", "🔗")
                             st.rerun()
     with col_b.container(border=True):
         st.markdown("**B) Saját filmadatbázis** – ingyenes TMDB-kulccsal "
@@ -97,8 +101,8 @@ def render_connection_forms(expanded: bool = True) -> None:
                     st.rerun()
     if c.online:
         st.caption("✓ TMDB-kulcs beállítva.")
-    if not c.db.is_sqlite:
-        st.caption("✓ Közös adatbázis használatban.")
+    if c.cloud is not None:
+        st.caption("✓ Közös adatbázis használatban (profilok és értékelések).")
 
 
 def render_first_import() -> None:

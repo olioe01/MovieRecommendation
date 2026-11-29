@@ -1,23 +1,14 @@
-"""Automatikus szinkron a közös (felhős) adatbázissal.
+"""Segédfüggvények: kulcs–érték tár (``app_meta``) és két teljes adatbázis összefésülése.
 
-Működés:
-
-* Ha a ``DATABASE_URL`` közös PostgreSQL-adatbázisra mutat, és az ott tárolt
-  programverzió megegyezik a miénkkel, minden közvetlenül a közös adatbázisba
-  íródik – a másik gép azonnal látja.
-* Indításkor a helyi ``data/movies.db`` azóta keletkezett adatai (profilok,
-  értékelések, listák, filmek) automatikusan átkerülnek a közös adatbázisba.
-  A profilok név szerint párosulnak; ugyanarra a filmre a frissebb értékelés nyer.
-* Ha a közös adatbázist már egy újabb programverzió használja, vagy nincs
-  kapcsolat, a program a helyi adatbázisba ír. Frissítés / újracsatlakozás után
-  ezek a változások a következő indításkor maguktól átkerülnek.
+A felhős szinkron maga a ``database/cloud_sync.py``-ban van (helyi-első működés: a felhőbe
+csak a profilok és az értékelések kerülnek). Az itteni ``merge_database`` a régi (≤ 1.5.x)
+közös adatbázisból egyszer letölti a filmkatalógust, illetve adatbázisok egyesítésére szolgál.
 """
 from __future__ import annotations
 
 import hashlib
 import logging
 import os
-from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
@@ -25,7 +16,6 @@ from sqlalchemy import String, select
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 
-from core.version import APP_VERSION, parse_version
 from database.connection import Database
 from database.models import (
     AppMeta,
@@ -115,97 +105,6 @@ def _sync_marker_key(target: Database) -> str:
     return f"synced_with:{digest}"
 
 
-# --- Állapot ---------------------------------------------------------------------------
-@dataclass
-class SyncStatus:
-    mode: str                        # local | shared | outdated | offline
-    app_version: str = APP_VERSION
-    shared_version: Optional[str] = None
-    merged: dict[str, int] = field(default_factory=dict)
-    error: Optional[str] = None
-
-    @property
-    def synced(self) -> bool:
-        return self.mode == "shared"
-
-    @property
-    def configured(self) -> bool:
-        """Be van-e állítva közös adatbázis (akkor is, ha épp nem érhető el)."""
-        return self.mode != "local"
-
-
-def local_database_url(settings) -> str:
-    return f"sqlite:///{(settings.data_dir / 'movies.db').as_posix()}"
-
-
-def open_database(settings) -> tuple[Database, SyncStatus]:
-    """Megnyitja a megfelelő adatbázist, és elvégzi az automatikus szinkront."""
-    db = Database(settings.database_url)
-    if db.is_sqlite:
-        db.init()
-        return db, SyncStatus("local")
-
-    try:
-        db.init()
-        shared_version = get_meta(db, VERSION_KEY)
-    except Exception as exc:  # noqa: BLE001 - hálózati / hitelesítési hiba: helyi módra váltunk
-        logger.warning("A közös adatbázis nem érhető el (%s), helyi adatbázist használok.", type(exc).__name__)
-        db.dispose()
-        return _open_local(settings), SyncStatus("offline", error=type(exc).__name__)
-
-    if parse_version(shared_version) > parse_version(APP_VERSION):
-        logger.warning("A közös adatbázist újabb verzió (%s) használja, ez a példány: %s – helyi mód.",
-                       shared_version, APP_VERSION)
-        db.dispose()
-        return _open_local(settings), SyncStatus("outdated", shared_version=shared_version)
-
-    if shared_version != APP_VERSION:
-        set_meta(db, VERSION_KEY, APP_VERSION)
-    status = SyncStatus("shared", shared_version=APP_VERSION)
-
-    local_path = settings.data_dir / "movies.db"
-    if local_path.exists():
-        local = Database(local_database_url(settings))
-        try:
-            local.init()
-            marker = _sync_marker_key(db)
-            since_raw = get_meta(local, marker)
-            since = datetime.fromisoformat(since_raw) if since_raw else None
-            started = utcnow()
-            status.merged = merge_database(local, db, since=since)
-            set_meta(local, marker, started.isoformat())
-            if any(status.merged.values()):
-                logger.info("Helyi adatok átvive a közös adatbázisba: %s", status.merged)
-        except Exception as exc:  # noqa: BLE001 - a szinkron hibája ne akadályozza az indulást
-            logger.exception("A helyi adatok átvitele a közös adatbázisba nem sikerült.")
-            status.error = type(exc).__name__
-        finally:
-            local.dispose()
-    return db, status
-
-
-def _open_local(settings) -> Database:
-    local = Database(local_database_url(settings))
-    local.init()
-    return local
-
-
-def shared_version_now(db: Database) -> Optional[str]:
-    """A közös adatbázisban jelenleg rögzített programverzió (futás közbeni ellenőrzéshez)."""
-    return get_meta(db, VERSION_KEY)
-
-
-def shared_reachable(url: str) -> bool:
-    db = Database(url)
-    try:
-        with db.engine.connect():
-            return True
-    except Exception:  # noqa: BLE001
-        return False
-    finally:
-        db.dispose()
-
-
 # --- Összefésülés ----------------------------------------------------------------------
 def _limits(table) -> dict[str, int]:
     return {c.name: c.type.length for c in table.columns
@@ -250,7 +149,7 @@ def _newer(value: Optional[datetime], since: Optional[datetime]) -> bool:
 
 
 def merge_database(source: Database, target: Database, since: Optional[datetime] = None,
-                   batch_size: int = 500) -> dict[str, int]:
+                   batch_size: int = 500, catalog_only: bool = False) -> dict[str, int]:
     """A ``source`` adatait hozzáfűzi a ``target``-hez anélkül, hogy bármit törölne.
 
     ``since`` megadásakor a felhasználói adatokból (értékelések, listák, ajánlási napló)
@@ -292,6 +191,8 @@ def merge_database(source: Database, target: Database, since: Optional[datetime]
             (r for r in _rows(src, episodes, drop=("id",))
              if (r["series_id"], r["season_number"], r["episode_number"]) not in target_episodes),
             batch_size)
+        if catalog_only:
+            return counts
 
         # 2) Profilok: név szerint párosítva
         users = User.__table__

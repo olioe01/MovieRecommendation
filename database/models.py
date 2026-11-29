@@ -66,6 +66,18 @@ class AppMeta(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
+class SyncSnapshot(Base):
+    """A felhővel utoljára egyeztetett felhasználói adatok lenyomata (helyi tábla).
+
+    A szinkron ebből tudja, mi változott/törlődött helyben a legutóbbi egyeztetés óta."""
+
+    __tablename__ = "sync_snapshot"
+
+    entity: Mapped[str] = mapped_column(String(16), primary_key=True)
+    key: Mapped[str] = mapped_column(String(400), primary_key=True)
+    hash: Mapped[str] = mapped_column(String(40))
+
+
 class Genre(Base):
     __tablename__ = "genres"
 

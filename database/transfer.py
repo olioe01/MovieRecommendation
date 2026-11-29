@@ -16,7 +16,7 @@ from database.models import Base, Movie, User
 
 logger = logging.getLogger(__name__)
 
-SKIP_TABLES = {"schema_version", "app_meta"}
+SKIP_TABLES = {"schema_version", "app_meta", "sync_snapshot"}
 AUTOINCREMENT_TABLES = ["users", "ratings", "user_movie_entries", "recommendation_logs", "import_jobs",
                         "trained_models", "movie_credits", "accounts", "auth_codes", "episodes",
                         "episode_progress"]

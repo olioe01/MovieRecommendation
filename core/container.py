@@ -8,7 +8,8 @@ from typing import Optional
 from ai.embeddings import Encoder, EmbeddingService, SentenceTransformerEncoder
 from config import Settings, get_settings, setup_logging
 from database.connection import Database
-from database.sync import SyncStatus, apply_env_from_db, open_database
+from database.cloud_sync import CloudSync, SyncResult, SyncStatus, open_database
+from database.sync import apply_env_from_db
 from services.auth_service import AuthService
 from services.export_service import ExportService
 from services.import_service import MovieImportService
@@ -39,6 +40,7 @@ class ServiceContainer:
     sync: SyncStatus = field(default_factory=lambda: SyncStatus("local"))
     auth: Optional[AuthService] = None
     series: Optional[SeriesService] = None
+    cloud: Optional[CloudSync] = None
 
     @property
     def online(self) -> bool:
@@ -51,7 +53,8 @@ def build_container(settings: Optional[Settings] = None, encoder: Optional[Encod
     if configure_logging:
         setup_logging(settings)
     settings.ensure_directories()
-    db, sync = open_database(settings)   # közös adatbázis + automatikus szinkron, vagy helyi SQLite
+    # Mindig a helyi adatbázis; a felhőbe (ha van) csak a profilok és az értékelések szinkronizálódnak.
+    db, cloud, sync = open_database(settings)
     try:  # a weboldal e-mail- és profilbeállításai a közös adatbázisból is jöhetnek
         apply_env_from_db(db)
     except Exception:  # noqa: BLE001
@@ -67,12 +70,51 @@ def build_container(settings: Optional[Settings] = None, encoder: Optional[Encod
     encoder = encoder or SentenceTransformerEncoder(settings.embedding_model_name, settings.embedding_batch_size)
     embeddings = EmbeddingService(db, encoder, settings.embedding_model_name, settings.embedding_batch_size)
     recommendations = RecommendationService(db, embeddings, settings)
-    ratings = RatingService(db, on_change=recommendations.invalidate)
-    users = UserService(db, on_change=recommendations.invalidate)
+
+    def changed(user_id: int) -> None:
+        recommendations.invalidate(user_id)
+        if cloud is not None:
+            cloud.request()              # háttérben feltölti a változást
+
+    ratings = RatingService(db, on_change=changed)
+    users = UserService(db, on_change=changed)
+    if cloud is not None:
+        cloud.on_applied = lambda result: _after_pull(result, cloud, recommendations, importer, embeddings)
+        if cloud.new_movies:
+            # Az induló szinkron még a szolgáltatások előtt futott: most töltjük le, ami kell.
+            _fetch_stub_details(cloud, importer, embeddings)
     return ServiceContainer(
         settings=settings, db=db, tmdb=tmdb_client, importer=importer,
         movies=MovieService(db, importer), users=users, ratings=ratings, embeddings=embeddings,
         recommendations=recommendations, stats=StatsService(db, recommendations),
         exports=ExportService(db, ratings, users, importer), sync=sync, auth=AuthService(db),
-        series=SeriesService(db, importer, on_change=recommendations.invalidate),
+        series=SeriesService(db, importer, on_change=changed), cloud=cloud,
     )
+
+
+def _after_pull(result: SyncResult, cloud: CloudSync, recommendations: RecommendationService,
+                importer: Optional[MovieImportService], embeddings: EmbeddingService) -> None:
+    for user_id in result.users:
+        recommendations.invalidate(user_id)
+    if cloud.new_movies:
+        _fetch_stub_details(cloud, importer, embeddings)
+
+
+def _fetch_stub_details(cloud: CloudSync, importer: Optional[MovieImportService],
+                        embeddings: EmbeddingService) -> None:
+    """A másik gépen értékelt, itt még hiányzó filmek adatlapja és vektora (háttérben, TMDB-ről)."""
+    if importer is None:
+        return
+    import threading
+
+    ids, cloud.new_movies = set(cloud.new_movies), set()
+
+    def run() -> None:
+        try:
+            report = importer.ensure_details(ids)
+            if report.details_fetched:
+                embeddings.generate_missing()
+        except Exception:  # noqa: BLE001
+            logger.warning("A hiányzó filmadatlapok letöltése nem sikerült.", exc_info=True)
+
+    threading.Thread(target=run, name="stub-details", daemon=True).start()

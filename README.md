@@ -56,8 +56,8 @@ Ehhez Python 3.10–3.13 kell (Ubuntun: `sudo apt install python3 python3-venv`,
 
 A program megkérdezi, honnan jöjjenek a filmek. Fájlt nem kell szerkeszteni:
 
-* **Közös adatbázis címe.** Ha valaki (pl. a barátod) megosztotta veled. Azonnal látod az összes
-  filmet, profilt és értékelést, és amit te csinálsz, az nála is megjelenik.
+* **Közös adatbázis címe.** Ha valaki (pl. a barátod) megosztotta veled. A profilok és az
+  értékelések szinkronizálódnak: amit te értékelsz, az nála is megjelenik, és fordítva.
 * **Saját TMDB-kulcs** (ingyenes: <https://www.themoviedb.org/settings/api>). Utána egy gombnyomással
   letölthetsz kb. 500 ismert filmet.
 
@@ -99,20 +99,43 @@ python cli.py refresh --days 30 --limit 2000           # régi adatlapok frissí
 python cli.py evaluate --user Anna                     # reprodukálható kiértékelés (JSON)
 python cli.py train --user Anna
 python cli.py status
-python cli.py copy-db --target "postgresql://..."   # teljes másolás üres adatbázisba (a felületen nem kell, ott automatikus)
+python cli.py copy-db --target "sqlite:///mentes.db"   # a helyi adatbázis teljes másolata (biztonsági mentés)
 ```
 
 ## Közös adatbázis több géphez (automatikus szinkron)
 
 **Beépítve, jelszóval védve:** a `shared_config.enc` fájl titkosítva tartalmazza a közös adatbázis
 címét és a TMDB-kulcsot. Első indításkor a program egyszer kéri a jelszót, utána a gép megjegyzi,
-és automatikusan a közös adatbázist használja. Új cím vagy jelszó: `python cli.py seal-config`.
+és automatikusan szinkronizál. Új cím vagy jelszó: `python cli.py seal-config`.
 
-Alapból minden adat a helyi `data/movies.db` SQLite-fájlba kerül, ezért csak azon a gépen látszik.
-Ha a `.env` fájlban megadsz egy **felhőben futó PostgreSQL-adatbázist**, akkor minden gép (és
-minden ember), amelyen ugyanez a `DATABASE_URL` szerepel, **ugyanazokat a profilokat, értékeléseket,
-listákat, letöltött filmeket, embeddingeket és betanított modelleket** látja és írja, azonnal.
-Nincs külön szinkronizálás: mindenki ugyanabba az adatbázisba dolgozik.
+### Mi van helyben és mi a felhőben? (v1.6.0-tól)
+
+A program **mindig a helyi** `data/movies.db` adatbázissal dolgozik, ezért gyors, és internet nélkül
+is működik. A felhőbe **csak a lehető legkevesebb adat** kerül (`database/cloud_sync.py`):
+
+| Helyben (minden gépen külön) | A felhőben (közös) |
+|---|---|
+| filmkatalógus, adatlapok, embeddingek | **profilok** (név) |
+| listák (kedvenc, megnézendő, elutasított …), műfaj-preferenciák | **értékelések**: melyik film/sorozat, pontszám, vélemény |
+| sorozatok „hol tartasz” haladása | (+ filmenként egy pár mezős csonk: cím, év, poszter) |
+| ajánlási napló, betanított modellek | |
+
+A felhőben egyetlen kis tábla van (`sync_records`); két profil néhány száz értékelése együtt
+~100–300 KB. Üresjáratban egy szinkronkör pár bájtot mozgat, így az ingyenes Neon-keret
+(5 GB/hó adatforgalom) bőven elég. **A korábbi verziók minden indításkor a teljes katalógust
+letöltötték a felhőből – ez merítette ki a keretet.**
+
+* **Mikor szinkronizál?** Induláskor, minden értékelés/profilváltozás után (a háttérben, pár
+  másodpercen belül), és oldalváltáskor legfeljebb félpercenként lekéri a másik gép változásait.
+* **Törlés is átmegy** (értékelés törlése, profil törlése). Ütközésnél (ugyanazt a filmet mindkét
+  gépen átértékelték) a frissebb nyer.
+* **Másik gépen értékelt, itt még nem letöltött film:** csonkként megjelenik, és ha van TMDB-kulcs,
+  a háttérben letöltődik az adatlapja és a vektora.
+* **Internet nélkül** minden helyben mentődik, és a kapcsolat visszatérése után magától átkerül.
+* **Átállás a régi (≤ 1.5.x) közös adatbázisról:** az első induláskor a profilok és az értékelések
+  átkerülnek az új szinkrontáblába, és **gépenként egyszer** letöltődik a filmkatalógus (hogy ne
+  kelljen újra importálni). A régi táblák a felhőben maradnak, de a program már nem használja őket;
+  a régi verziójú példányok ettől helyi módba váltanak, és frissítésre szólítanak fel.
 
 ### Beállítás (egyszer)
 
@@ -124,37 +147,24 @@ Nincs külön szinkronizálás: mindenki ugyanabba az adatbázisba dolgozik.
 2. **Mindkét gépen** a programban: *Beállítások → Filmadatbázis → Kapcsolatok → Közös adatbázis*,
    illeszd be a címet, és nyomd meg a *Csatlakozás* gombot.
 
-Ennyi. A gépen addig helyben létrehozott profilok, értékelések, listák és filmek **automatikusan
-átkerülnek** a közös adatbázisba (a profilok név szerint párosulnak, ugyanarra a filmre a frissebb
-értékelés nyer, semmi nem törlődik). A bal oldali sávban a „Szinkronizálva a közös adatbázissal”
-felirat jelzi, hogy működik.
+A bal oldali sávban a „Profilok és értékelések szinkronizálva” felirat jelzi, hogy működik.
+Új gépen a filmeket a TMDB-ről kell letölteni (*Beállítások → Filmadatbázis*); a profilok és az
+értékelések maguktól megjelennek.
 
-### Automatikus szinkron és verziók
+### Verziók és frissítés
 
 * A program verziója a jobb alsó sarokban látszik (a `VERSION` fájlból).
-* Szinkron csak **azonos verziójú** programok között történik. Ha a közös adatbázist már egy újabb
-  verzió használja, a régebbi program figyelmeztet, és addig helyben ment. Frissítés után (futtasd
-  újra a telepítő parancsot) ezek a változások a következő indításkor maguktól átkerülnek.
-* Internetkapcsolat nélkül a program szintén helyben ment, és a kapcsolat visszatérése után
-  automatikusan visszaáll a közös adatbázisra, a közben keletkezett adatokat is átviszi.
 * **Frissítés automatikus:** az indító ikon minden indításkor megnézi a GitHubot, és ha újabb verzió
   van, letölti (`update.ps1` / `update.sh`); a beállítások és az adatok megmaradnak.
-* Fejlesztőknek: kiadáskor a `VERSION` fájlban növeld a verziószámot – a többi gép a következő
-  indításkor magától frissül.
-
-### Másik gépen
-
-Telepítsd a programot (lásd fent), és add meg **ugyanazt** a címet (lásd fent, 2. lépés). Import és
-embedding-generálás nem kell: minden adat már a közös adatbázisban van. Az embeddingmodell az első
-szöveges/hangulati kérésnél egyszer letöltődik.
+* Ha a felhős szinkrontábla formátumát egy újabb verzió már megváltoztatta, a régebbi program
+  figyelmeztet, és addig csak helyben ment.
+* Fejlesztőknek: kiadáskor a `VERSION` fájlban növeld a verziószámot.
 
 ### Fontos tudnivalók
 
-* A `DATABASE_URL` **jelszót tartalmaz**: aki ismeri, minden adatot olvashat és módosíthat. Csak
-  olyanokkal oszd meg, akikkel közösen szeretnéd használni, és ne töltsd fel nyilvános helyre.
+* A `DATABASE_URL` **jelszót tartalmaz**: aki ismeri, a profilokat és az értékeléseket olvashatja és
+  módosíthatja. Csak olyanokkal oszd meg, akikkel közösen szeretnéd használni.
 * A profilokhoz nincs jelszó: aki ugyanazt az adatbázist használja, bármelyik profilt kiválaszthatja.
-* Internetkapcsolat kell a használathoz; az ajánlás számítása továbbra is a saját gépen történik.
-* Nagyobb késleltetésű kapcsolatnál az oldalak kicsit lassabban töltődnek be, mint helyi fájllal.
 
 ## Weboldal (alapból kikapcsolva)
 

@@ -5,8 +5,7 @@ from datetime import timedelta
 
 from sqlalchemy import text
 
-from config import Settings
-from core.version import APP_VERSION, parse_version
+from core.version import parse_version
 from database import sync
 from database.connection import Database
 from database.models import utcnow
@@ -69,46 +68,6 @@ def test_merge_newer_rating_wins_and_since_filters(loaded, tmp_path):
         conn.execute(text("UPDATE ratings SET score = 10, updated_at = :t"), {"t": marker + timedelta(minutes=1)})
     sync.merge_database(loaded.db, target, since=marker)
     assert _scalar(target, "SELECT score FROM ratings") == 10
-
-
-def _shared_settings(tmp_path, monkeypatch) -> Settings:
-    """A „közös” adatbázist egy második SQLite-fájl szimulálja."""
-    shared_url = f"sqlite:///{(tmp_path / 'shared.db').as_posix()}"
-    local_url = sync.local_database_url(Settings(data_dir=tmp_path))
-    monkeypatch.setattr(Database, "is_sqlite", property(lambda self: self.url == local_url))
-    return Settings(data_dir=tmp_path, database_url=shared_url)
-
-
-def test_open_database_merges_local_data_once(loaded, tmp_path, monkeypatch):
-    settings = _shared_settings(tmp_path, monkeypatch)
-    local = Database(sync.local_database_url(settings))
-    from database.transfer import copy_database
-    user = loaded.users.create_user("Oli")
-    loaded.ratings.rate(user.id, cluster_ids(loaded, "comedy")[0], 7)
-    copy_database(loaded.db, local)
-    local.dispose()
-
-    db, status = sync.open_database(settings)
-    assert status.mode == "shared" and status.merged["users"] == 1 and status.merged["ratings"] == 1
-    assert sync.get_meta(db, sync.VERSION_KEY) == APP_VERSION
-    db.dispose()
-
-    db, status = sync.open_database(settings)   # második indítás: nincs új helyi adat
-    assert status.mode == "shared" and not any(status.merged.values())
-    db.dispose()
-
-
-def test_older_version_falls_back_to_local(tmp_path, monkeypatch):
-    settings = _shared_settings(tmp_path, monkeypatch)
-    shared = Database(settings.database_url)
-    shared.init()
-    sync.set_meta(shared, sync.VERSION_KEY, "999.0.0")
-    shared.dispose()
-
-    db, status = sync.open_database(settings)
-    assert status.mode == "outdated" and status.shared_version == "999.0.0"
-    assert db.url == sync.local_database_url(settings)
-    db.dispose()
 
 
 def test_env_settings_from_database(container, monkeypatch):

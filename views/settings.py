@@ -77,8 +77,7 @@ with tabs[2]:
 
         render_connection_forms()
     if not c.online:
-        st.info("TMDB-kulcs nélkül új filmeket nem lehet letölteni (közös adatbázissal a meglévők így is "
-                "használhatók).")
+        st.info("TMDB-kulcs nélkül új filmeket nem lehet letölteni (a már letöltött filmek így is használhatók).")
     else:
         st.markdown("A lista oldalanként 20 filmet vagy sorozatot tartalmaz (a „Sorozatok: …” források "
                     "sorozatokat töltenek le). Az import **folytatható**: a következő futás onnan "
@@ -249,10 +248,11 @@ with tabs[6]:
     st.json({
         "Programverzió": APP_VERSION,
         "Szinkron állapota": {"local": "csak helyi", "shared": "szinkronizálva", "outdated":
-                              f"helyi (a közös adatbázist v{c.sync.shared_version} használja)",
+                              f"helyi (a felhős adatokat v{c.sync.shared_version} használja)",
                               "offline": "helyi (nincs kapcsolat)"}[c.sync.mode],
-        "Adatbázis": c.db.display_url,
-        "Közös (szinkronizált) adatbázis": not c.db.is_sqlite, "Adatkönyvtár": str(s.data_dir), "TMDB elérhető": c.online,
+        "Helyi adatbázis (filmek, listák, haladás)": c.db.display_url,
+        "Felhő (csak profilok és értékelések)": c.cloud.cloud.display_url if c.cloud else "nincs",
+        "Utolsó szinkron": str(c.sync.last_sync or "–"), "Adatkönyvtár": str(s.data_dir), "TMDB elérhető": c.online,
         "TMDB nyelv": s.tmdb_language, "TMDB kérés/mp": s.tmdb_requests_per_second,
         "Párhuzamos letöltések": s.tmdb_max_workers, "Embeddingmodell": s.embedding_model_name,
         "Min. értékelés ML-hez": s.min_ratings_for_ml, "Véletlenmag": s.random_seed,

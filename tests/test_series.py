@@ -226,7 +226,7 @@ def test_migration_adds_series_columns_to_old_database(tmp_path):
             conn.execute(text("INSERT INTO schema_version VALUES (:v, 'x', CURRENT_TIMESTAMP)"), {"v": v})
     from database.migrations import run_migrations
 
-    assert run_migrations(db.engine) == 7
+    assert run_migrations(db.engine) == 8
     with db.engine.connect() as conn:
         assert conn.execute(text("SELECT media_type FROM movies WHERE id = 1")).scalar() == "movie"
         conn.execute(text("SELECT season_number FROM episodes")).all()

@@ -8,7 +8,7 @@ Példák:
     python cli.py evaluate --user Anna
     python cli.py train --user Anna
     python cli.py status
-    python cli.py copy-db --target "postgresql://felhasznalo:jelszo@host/adatbazis"
+    python cli.py copy-db --target "sqlite:///mentes.db"
 """
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name, help="Modell kiértékelése" if name == "evaluate" else "Kiértékelés + tanítás")
         p.add_argument("--user", required=True)
     sub.add_parser("status", help="Adatbázis állapota")
-    p_copy = sub.add_parser("copy-db", help="A jelenlegi adatbázis átmásolása egy (üres) céladatbázisba")
+    p_copy = sub.add_parser("copy-db", help="A helyi adatbázis teljes másolata egy (üres) céladatbázisba (biztonsági mentés)")
     p_copy.add_argument("--target", required=True, help="Cél adatbázis-URL, pl. a felhős PostgreSQL címe")
     p_copy.add_argument("--source", default=None, help="Forrás-URL (alapértelmezés: a jelenlegi beállítás)")
     sub.add_parser("seal-config", help="Közös beállítások (DATABASE_URL, TMDB-kulcs) titkosítása jelszóval")
@@ -86,7 +86,9 @@ def main(argv: list[str] | None = None) -> int:
         from database.transfer import TransferError, copy_database
 
         setup_logging()
-        source = Database(args.source or get_settings().database_url)
+        from database.cloud_sync import local_database_url
+
+        source = Database(args.source or local_database_url(get_settings()))
         source.init()
         target = Database(args.target)
         print(f"Másolás: {source.display_url}  →  {target.display_url}")
@@ -95,7 +97,6 @@ def main(argv: list[str] | None = None) -> int:
         except TransferError as exc:
             raise SystemExit(f"\n{exc}")
         print("\nKész: " + ", ".join(f"{k}: {v}" for k, v in copied.items() if v))
-        print("Most állítsd be a .env fájlban: DATABASE_URL=<a cél címe>, és indítsd újra az alkalmazást.")
         return 0
 
     signal.signal(signal.SIGINT, _handle_sigint)
@@ -130,6 +131,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
     elif args.command == "status":
         print(json.dumps({"adatbázis": container.db.display_url,
+                          "felhő": container.cloud.cloud.display_url if container.cloud else None,
+                          "szinkron": container.sync.mode,
                           "filmek": container.movies.counts(), "importfeladatok": [
             {k: str(v) for k, v in j.items()} for j in container.importer.job_states()] if container.online else [],
             "profilok": [u.name for u in container.users.list_users()]}, ensure_ascii=False, indent=2))
