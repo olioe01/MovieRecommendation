@@ -18,7 +18,7 @@ def check_sync() -> None:
     lekéri a másik gép változásait (és feltölti az itteni, még fent nem lévőket)."""
     container = get_container()
     if container.cloud is not None:
-        container.cloud.maybe_sync(interval=30)
+        container.cloud.maybe_sync(interval=60)
 
 
 def render_sync_status() -> None:

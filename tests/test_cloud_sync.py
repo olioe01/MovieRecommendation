@@ -197,6 +197,59 @@ def test_legacy_shared_database_migrates_once(tmp_path, cloud_url, monkeypatch):
     legacy.dispose()
 
 
+def test_legacy_lists_and_progress_are_imported_once(tmp_path, cloud_url):
+    """Az 1.6.0 kihagyta a listákat/haladást: a régi közösből egyszer, adatvesztés nélkül átjönnek."""
+    old = _machine(tmp_path, "old")
+    oli = old.users.create_user("Oli")
+    gone = old.users.create_user("Torolt")
+    ids = cluster_ids(old, "comedy")
+    old.users.add_to_list(oli.id, ids[0], "watchlist")
+    old.users.add_to_list(oli.id, ids[1], "not_seen")
+    old.users.add_to_list(gone.id, ids[2], "watchlist")
+    old.ratings.rate(oli.id, ids[3], 7)
+    with old.db.engine.begin() as conn:
+        conn.execute(text("INSERT INTO episode_progress (user_id, series_id, season_number, episode_number, "
+                          "watched_at) VALUES (:u, :s, 1, 2, '2026-11-28 10:00:00')"), {"u": oli.id, "s": ids[3]})
+    from database.transfer import copy_database
+
+    legacy = Database(cloud_url)
+    copy_database(old.db, legacy)
+    sync.mark_profile_deleted(legacy, "Torolt")
+    with legacy.engine.begin() as conn:
+        conn.execute(text("DELETE FROM users WHERE name = 'Torolt'"))
+
+    fresh = _machine(tmp_path, "fresh", catalog=False)
+    s = CloudSync(fresh.db, cloud_url)
+    s.sync()
+    f_oli = next(u for u in fresh.users.list_users() if u.name == "Oli")
+    assert fresh.users.list_movie_ids(f_oli.id, "watchlist") == {ids[0]}
+    assert fresh.users.list_movie_ids(f_oli.id, "not_seen") == {ids[1]}
+    with fresh.db.engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM episode_progress")).scalar() == 1
+    assert _names(fresh) == {"Oli"}
+    assert fresh.users.list_movie_ids(f_oli.id, "watched") == {ids[3]}     # értékeléskor jött létre
+    assert s.status.merged.get("user_movie_entries") == 3
+
+    fresh.users.remove_from_list(f_oli.id, ids[0], "watchlist")
+    again = CloudSync(fresh.db, cloud_url)    # második indítás: a helyben törölt tétel nem jön vissza
+    again.sync()
+    assert not again.status.merged.get("user_movie_entries")
+    assert fresh.users.list_movie_ids(f_oli.id, "watchlist") == set()
+    legacy.dispose()
+
+
+def test_idle_sync_skips_write_transaction(tmp_path, cloud_url, monkeypatch):
+    a = _machine(tmp_path, "a", catalog=False)
+    a.users.create_user("Oli")
+    s = CloudSync(a.db, cloud_url)
+    s.sync()
+    began = []
+    real_begin = type(s.cloud.engine).begin
+    monkeypatch.setattr(type(s.cloud.engine), "begin", lambda self: began.append(1) or real_begin(self))
+    assert s.sync().pulled == 0
+    assert began == []
+
+
 def test_open_database_without_cloud(tmp_path):
     settings = Settings(data_dir=tmp_path)
     db, cloud, status = cloud_sync.open_database(settings)

@@ -32,7 +32,8 @@ from sqlalchemy.engine import Connection
 
 from core.version import APP_VERSION
 from database.connection import Database
-from database.models import Movie, Rating, SyncSnapshot, User, utcnow
+from database.models import (EpisodeProgress, Genre, GenrePreference, Movie, Rating, RecommendationLog, SyncSnapshot,
+                             User, UserMovieEntry, utcnow)
 from database.sync import VERSION_KEY, deleted_profiles, get_meta, merge_database, set_meta
 
 logger = logging.getLogger(__name__)
@@ -195,7 +196,7 @@ class CloudSync:
         set_meta(local, "machine_id", self.machine_id)
 
     # --- Időzítés ----------------------------------------------------------------
-    def maybe_sync(self, interval: float = 30.0) -> None:
+    def maybe_sync(self, interval: float = 60.0) -> None:
         """Háttérben szinkronizál, ha a legutóbbi próbálkozás óta eltelt ``interval`` másodperc."""
         if time.monotonic() - self._last_attempt >= interval:
             self.request(delay=0.0)
@@ -282,6 +283,57 @@ class CloudSync:
             self.status.merged.update({"movies": counts.get("movies", 0)})
         set_meta(self.local, marker, utcnow().isoformat())
 
+    def _import_legacy_userdata_once(self) -> set[int]:
+        """A régi (≤ 1.5.x) közös adatbázisból a csak helyben tárolt felhasználói adatok egyszeri átvétele.
+
+        Listák (megnézett, nem láttam, megnézendő …), sorozatok haladása, műfaj-preferenciák és az
+        ajánlási napló: az 1.6.0 ezeket nem hozta át. Csak a hiányzó sorok kerülnek be (semmi nem
+        íródik felül), és csak a helyben létező profiloké – törölt profil nem jön vissza. Pár száz kB."""
+        marker = f"legacy_userdata:{self.digest}"
+        if get_meta(self.local, marker):
+            return set()
+        touched: set[int] = set()
+        counts: dict[str, int] = {}
+        with self.cloud.engine.connect() as src:
+            insp = inspect(src)
+            if insp.has_table("users") and insp.has_table("schema_version"):
+                with self.local.engine.begin() as dst:
+                    local_users = {r.name: r.id for r in dst.execute(select(_users.c.id, _users.c.name))}
+                    user_map = {r.id: local_users[r.name] for r in src.execute(select(_users.c.id, _users.c.name))
+                                if r.name in local_users}
+                    known = {"movie_id": set(dst.execute(select(_movies.c.id)).scalars()),
+                             "genre_id": set(dst.execute(select(Genre.__table__.c.id)).scalars())}
+                    known["series_id"] = known["movie_id"]
+                    for model, key_cols in ((UserMovieEntry, ("user_id", "movie_id", "list_type")),
+                                            (EpisodeProgress, ("user_id", "series_id", "season_number",
+                                                               "episode_number")),
+                                            (GenrePreference, ("user_id", "genre_id")),
+                                            (RecommendationLog, ("user_id", "movie_id", "created_at"))):
+                        table = model.__table__
+                        if not user_map or not insp.has_table(table.name):
+                            continue
+                        refs = [c for c in key_cols if c in known]
+                        existing = {tuple(r) for r in dst.execute(select(*[table.c[c] for c in key_cols]))}
+                        rows = []
+                        for row in src.execute(select(table).where(table.c.user_id.in_(list(user_map)))).mappings():
+                            data = dict(row)
+                            data.pop("id", None)
+                            data["user_id"] = user_map[row["user_id"]]
+                            key = tuple(data[c] for c in key_cols)
+                            if key in existing or any(data[c] not in known[c] for c in refs):
+                                continue
+                            existing.add(key)
+                            rows.append(data)
+                            touched.add(data["user_id"])
+                        if rows:
+                            dst.execute(table.insert(), rows)
+                        counts[table.name] = len(rows)
+        if any(counts.values()):
+            logger.info("Régi közös adatbázisból átvett helyi adatok: %s", counts)
+            self.status.merged.update({k: v for k, v in counts.items() if v})
+        set_meta(self.local, marker, utcnow().isoformat())
+        return touched
+
     # --- Maga a szinkron -----------------------------------------------------
     def sync(self) -> SyncResult:
         with self._lock:
@@ -289,6 +341,8 @@ class CloudSync:
             if not self._prepared:
                 self._prepare()
             result = self._sync_locked()
+            # A profilok már megvannak helyben: a régi közösből egyszer a listák/haladás is átjön
+            result.users |= self._import_legacy_userdata_once()
             self.status.mode = "shared"
             self.status.error = None
             self.status.shared_version = APP_VERSION
@@ -325,6 +379,13 @@ class CloudSync:
         snapshot, last_seq = self._load_snapshot()
         with self.local.engine.connect() as conn:
             local_changes = _diff(collect_state(conn), snapshot)
+
+        if not local_changes:
+            # Üresjárat: egyetlen pár bájtos lekérdezés, zár és írótranzakció nélkül
+            with self.cloud.engine.connect() as cloud:
+                newest = cloud.execute(select(func.max(sync_records.c.seq))).scalar() or 0
+            if newest <= last_seq:
+                return result
 
         with self.cloud.engine.begin() as cloud:
             if cloud.dialect.name == "postgresql":

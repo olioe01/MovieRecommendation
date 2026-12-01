@@ -126,7 +126,8 @@ A felhőben egyetlen kis tábla van (`sync_records`); két profil néhány száz
 letöltötték a felhőből – ez merítette ki a keretet.**
 
 * **Mikor szinkronizál?** Induláskor, minden értékelés/profilváltozás után (a háttérben, pár
-  másodpercen belül), és oldalváltáskor legfeljebb félpercenként lekéri a másik gép változásait.
+  másodpercen belül), és oldalváltáskor legfeljebb percenként megnézi, van-e változás a másik gépen
+  (ha nincs, ez egyetlen pár bájtos lekérdezés, zár és írás nélkül).
 * **Törlés is átmegy** (értékelés törlése, profil törlése). Ütközésnél (ugyanazt a filmet mindkét
   gépen átértékelték) a frissebb nyer.
 * **Másik gépen értékelt, itt még nem letöltött film:** csonkként megjelenik, és ha van TMDB-kulcs,
@@ -134,7 +135,9 @@ letöltötték a felhőből – ez merítette ki a keretet.**
 * **Internet nélkül** minden helyben mentődik, és a kapcsolat visszatérése után magától átkerül.
 * **Átállás a régi (≤ 1.5.x) közös adatbázisról:** az első induláskor a profilok és az értékelések
   átkerülnek az új szinkrontáblába, és **gépenként egyszer** letöltődik a filmkatalógus (hogy ne
-  kelljen újra importálni). A régi táblák a felhőben maradnak, de a program már nem használja őket;
+  kelljen újra importálni). v1.6.1-től ugyanígy egyszer átjönnek a helyi adatok is (listák,
+  „nem láttam” jelölések, sorozatok haladása, műfaj-preferenciák, ajánlási napló) – csak a
+  hiányzók, semmi nem íródik felül, törölt profilé nem jön vissza. A régi táblák a felhőben maradnak, de a program már nem használja őket;
   a régi verziójú példányok ettől helyi módba váltanak, és frissítésre szólítanak fel.
 
 ### Beállítás (egyszer)
