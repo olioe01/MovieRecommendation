@@ -98,6 +98,20 @@ def _m008_sync_snapshot(conn: Connection) -> None:
     SyncSnapshot.__table__.create(conn, checkfirst=True)
 
 
+def _m009_books_and_media(conn: Connection) -> None:
+    # Könyvek külön táblákban; a betanított modell típusonként (film / sorozat / könyv).
+    from database.models import Book, BookEntry, BookGenrePreference, BookRating, TrainedModel
+
+    if inspect(conn).has_table("trained_models"):
+        _add_column_if_missing(conn, "trained_models", "media", "VARCHAR(10) DEFAULT 'movie'")
+        conn.execute(text("UPDATE trained_models SET media = 'movie' WHERE media IS NULL"))
+    else:
+        TrainedModel.__table__.create(conn, checkfirst=True)
+    for model in (Book, BookRating, BookEntry, BookGenrePreference):
+        model.__table__.create(conn, checkfirst=True)
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_books_title ON books (title)"))
+
+
 MIGRATIONS: list[Migration] = [
     Migration(1, "Kezdeti séma", _m001_initial),
     Migration(2, "Teljesítmény-indexek", _m002_indexes),
@@ -107,6 +121,7 @@ MIGRATIONS: list[Migration] = [
     Migration(6, "Webes fiókok, belépési kódok, munkamenetek", _m006_accounts),
     Migration(7, "Sorozatok, részek és nézési haladás", _m007_series),
     Migration(8, "Felhős szinkron lenyomata (helyi-első működés)", _m008_sync_snapshot),
+    Migration(9, "Könyvek; betanított modell típusonként", _m009_books_and_media),
 ]
 
 

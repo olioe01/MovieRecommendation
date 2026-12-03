@@ -112,24 +112,18 @@ if web_auth.web_mode():  # weboldal: bejelentkezés kötelező (jelszó + e-mail
     st.session_state["user_id"] = account.user_id
     web_auth.write_pending_cookie()
 
-PAGES = {
-    "home": st.Page("views/home.py", title="Főoldal", icon=":material/home:", default=True),
-    "recommended": st.Page("views/recommended.py", title="Neked ajánlott", icon=":material/auto_awesome:"),
-    "search": st.Page("views/search.py", title="Kereső", icon=":material/search:"),
-    "rate": st.Page("views/rate.py", title="Értékelés", icon=":material/star:"),
-    "watched": st.Page("views/watched.py", title="Megnézett", icon=":material/movie:"),
-    "series": st.Page("views/series.py", title="Sorozataim", icon=":material/live_tv:"),
-    "favorites": st.Page("views/favorites.py", title="Kedvencek", icon=":material/favorite:"),
-    "watchlist": st.Page("views/watchlist.py", title="Megnézendő", icon=":material/bookmark:"),
-    "mood": st.Page("views/mood.py", title="Hangulatalapú ajánlás", icon=":material/theater_comedy:"),
-    "group": st.Page("views/group.py", title="Közös nézés", icon=":material/group:"),
-    "profiles": st.Page("views/profiles.py", title="Profilok", icon=":material/groups:"),
-    "statistics": st.Page("views/statistics.py", title="Statisztikák", icon=":material/bar_chart:"),
-    "settings": st.Page("views/settings.py", title="Beállítások", icon=":material/settings:"),
-}
+from components import nav  # noqa: E402
+
+PAGES = nav.build_pages()
+st.session_state["_pages"] = PAGES
+navigation = st.navigation(list(PAGES.values()), position="hidden")
+current_key = nav.page_key(PAGES, navigation)
+st.session_state["_media"] = nav.ALL_SPECS[current_key].media if current_key else None
 
 # --- Oldalsáv: profilválasztó -------------------------------------------------------
 with st.sidebar:
+    nav.render_sidebar_nav(PAGES, current_key)
+    st.divider()
     st.markdown("<div class='app-logo'>FILMAJÁNLÓ</div>"
                 "<div class='app-sub'>Személyre szabott MI-ajánló</div>", unsafe_allow_html=True)
     users = [] if account else container.users.list_users()
@@ -158,11 +152,10 @@ with st.sidebar:
                     except UserServiceError as exc:
                         st.error(str(exc))
     counts = container.movies.counts()
-    st.caption(f"{counts['movies']} film · {counts['series']} sorozat · {counts['embedded']} ajánlásra kész"
+    book_count = container.books.counts()["total"] if container.books else 0
+    st.caption(f"{counts['movies']} film · {counts['series']} sorozat · {book_count} könyv"
                + ("" if container.online else " · offline (nincs TMDB-kulcs)"))
     render_sync_status()
-
-navigation = st.navigation(list(PAGES.values()))
 
 target = st.session_state.pop("navigate_to", None)
 if target in PAGES and PAGES[target].url_path != navigation.url_path:

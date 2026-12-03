@@ -635,6 +635,8 @@ class EpisodeProgressRepository:
 
 
 class TrainedModelRepository:
+    """Felhasználónként és típusonként (film / sorozat / könyv) külön modell."""
+
     def __init__(self, session: Session) -> None:
         self.session = session
 
@@ -643,18 +645,21 @@ class TrainedModelRepository:
         self.session.flush()
         return model
 
-    def active(self, user_id: int) -> Optional[TrainedModel]:
+    def active(self, user_id: int, media: str = "movie") -> Optional[TrainedModel]:
         return self.session.scalar(select(TrainedModel).where(
-            TrainedModel.user_id == user_id, TrainedModel.is_active.is_(True))
+            TrainedModel.user_id == user_id, TrainedModel.is_active.is_(True),
+            func.coalesce(TrainedModel.media, "movie") == media)
             .order_by(TrainedModel.trained_at.desc()))
 
-    def history(self, user_id: int) -> list[TrainedModel]:
-        return list(self.session.scalars(select(TrainedModel).where(TrainedModel.user_id == user_id)
-                                         .order_by(TrainedModel.trained_at.desc())))
+    def history(self, user_id: int, media: str = "movie") -> list[TrainedModel]:
+        return list(self.session.scalars(select(TrainedModel).where(
+            TrainedModel.user_id == user_id, func.coalesce(TrainedModel.media, "movie") == media)
+            .order_by(TrainedModel.trained_at.desc())))
 
-    def deactivate_all(self, user_id: int) -> None:
-        self.session.execute(update(TrainedModel).where(TrainedModel.user_id == user_id)
-                             .values(is_active=False))
+    def deactivate_all(self, user_id: int, media: str = "movie") -> None:
+        self.session.execute(update(TrainedModel).where(
+            TrainedModel.user_id == user_id, func.coalesce(TrainedModel.media, "movie") == media)
+            .values(is_active=False))
 
 
 def catalog_rows(session: Session, model_name: str):

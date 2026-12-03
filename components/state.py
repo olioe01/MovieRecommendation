@@ -102,3 +102,44 @@ def user_cache_signature(user_id: int) -> tuple:
     """Változik, ha a felhasználó értékel/listát módosít, vagy bővül a katalógus."""
     c = get_container()
     return (c.recommendations.user_signature(user_id), c.recommendations.catalog_size())
+
+
+def require_books() -> None:
+    """Megállítja az oldalt, ha még nincs ajánlásra kész könyv; felajánlja a kezdőcsomag letöltését."""
+    container = get_container()
+    if container.book_recs.catalog_size() > 0:
+        return
+    counts = container.books.counts()
+    st.markdown("### Még nincsenek könyvek")
+    if counts["total"] > 0:
+        st.write(f"{counts['total']} könyv adatai megvannak, már csak az ajánláshoz szükséges vektorok hiányoznak.")
+        if st.button("Vektorok elkészítése", type="primary"):
+            bar = st.progress(0.0, text="MI-modell betöltése…")
+            container.books.generate_missing_embeddings(
+                progress=lambda d, t: bar.progress(min(d / max(t, 1), 1.0), text=f"{d}/{t}"))
+            st.rerun()
+        st.stop()
+    render_book_starter()
+    st.stop()
+
+
+def render_book_starter() -> None:
+    container = get_container()
+    st.write("Egy kattintással letöltöm az Open Libraryből a legismertebb könyveket minden fontosabb műfajból "
+             "(klasszikusok, magyar irodalom, fantasy, krimi, sci-fi, romantikus, ismeretterjesztő …). "
+             "Kb. 1500 könyv, pár perc. API-kulcs nem kell.")
+    if st.button("Könyvek letöltése", type="primary", icon=":material/download:", key="book_starter"):
+        bar = st.progress(0.0, text="Indítás…")
+
+        def progress(stage: str, done: int, total: int) -> None:
+            bar.progress(min(done / max(total, 1), 1.0), text=f"{stage}: {done}/{total}")
+
+        try:
+            report = container.books.import_starter_pack(progress=progress)
+        except ValueError as exc:
+            st.error(str(exc))
+            return
+        flash(f"{report.new_books} könyv letöltve. A leírások a háttérben érkeznek.", "📚")
+        if report.errors:
+            flash(f"{len(report.errors)} forrás nem volt elérhető – később újrapróbálhatod a Beállításokban.", "⚠️")
+        st.rerun()

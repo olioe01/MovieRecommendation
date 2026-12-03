@@ -5,6 +5,7 @@ import logging
 from typing import Callable, Optional
 
 from core.constants import Feedback, ListType
+from core.media import matches
 from database.connection import Database
 from database.models import Movie, User
 from database.repositories import (
@@ -142,19 +143,22 @@ class UserService:
         with self.db.session() as session:
             return ListRepository(session).statuses(user_id, movie_id)
 
-    def list_movie_ids(self, user_id: int, list_type: ListType) -> set[int]:
+    def list_movie_ids(self, user_id: int, list_type: ListType, media: Optional[str] = None) -> set[int]:
+        """``media``: "movie" | "tv" | None (mind)."""
         with self.db.session() as session:
-            return ListRepository(session).movie_ids(user_id, ListType(list_type).value)
+            ids = ListRepository(session).movie_ids(user_id, ListType(list_type).value)
+        return {m for m in ids if matches(m, media)}
 
-    def list_movies(self, user_id: int, list_type: ListType) -> list[Movie]:
+    def list_movies(self, user_id: int, list_type: ListType, media: Optional[str] = None) -> list[Movie]:
         with self.db.session() as session:
-            return [e.movie for e in ListRepository(session).entries(user_id, ListType(list_type).value)]
+            return [e.movie for e in ListRepository(session).entries(user_id, ListType(list_type).value)
+                    if matches(e.movie_id, media)]
 
-    def seen_movie_ids(self, user_id: int) -> set[int]:
+    def seen_movie_ids(self, user_id: int, media: Optional[str] = None) -> set[int]:
         with self.db.session() as session:
             rated = RatingRepository(session).movie_ids(user_id)
             watched = ListRepository(session).movie_ids(user_id, ListType.WATCHED.value)
-        return rated | watched
+        return {m for m in rated | watched if matches(m, media)}
 
     def all_statuses(self, user_id: int) -> dict[int, set[str]]:
         with self.db.session() as session:

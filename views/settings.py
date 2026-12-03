@@ -13,7 +13,8 @@ st.title("Beállítások")
 
 tabs = st.tabs([":material/person: Profilok", ":material/tune: Ízlés", ":material/movie: Filmadatbázis",
                 ":material/hub: Embeddingek", ":material/model_training: MI-modell",
-                ":material/swap_vert: Import / Export", ":material/build: Rendszer"])
+                ":material/swap_vert: Import / Export", ":material/build: Rendszer",
+                ":material/menu_book: Könyvadatbázis"])
 user_id = current_user_id()
 user = c.users.get_user(user_id) if user_id else None
 
@@ -157,41 +158,74 @@ with tabs[4]:
     if not user:
         st.info("Válassz profilt.")
     else:
-        n = len(c.ratings.user_ratings(user.id))
+        ML_MEDIA = {"movie": "Filmek", "tv": "Sorozatok", "book": "Könyvek"}
+        ml_media = st.segmented_control("Melyik rész modellje?", list(ML_MEDIA), format_func=ML_MEDIA.get,
+                                        default="movie", key="ml_media") or "movie"
+        if ml_media == "book":
+            service = c.book_recs
+            n = len(c.books.user_ratings(user.id))
+
+            def train():
+                return service.train_user_model(user.id)
+
+            def active():
+                return service.active_model(user.id)
+
+            def deactivate():
+                service.deactivate_model(user.id)
+
+            def history():
+                return service.model_history(user.id)
+        else:
+            service = c.recommendations
+            n = len(c.ratings.user_ratings(user.id, ml_media))
+
+            def train():
+                return service.train_user_model(user.id, ml_media)
+
+            def active():
+                return service.active_model(user.id, ml_media)
+
+            def deactivate():
+                service.deactivate_model(user.id, ml_media)
+
+            def history():
+                return service.model_history(user.id, ml_media)
         need = c.settings.min_ratings_for_ml
-        st.markdown(f"Az **alapmodell** (embedding-kNN + műfaj-/személy-/kulcsszó-affinitás) mindig működik. "
-                    f"Legalább **{need}** értékelés után betanítható egy **Random Forest Regressor**, amely a várható "
-                    f"értékelésedet becsli. Ez csak akkor aktiválódik, ha rögzített véletlenmaggal ({c.settings.random_seed}) végzett "
-                    f"5-szörös keresztvalidációban legalább {c.settings.ml_improvement_threshold:.0%}-kal kisebb "
-                    "RMSE-t ér el az alapmodellnél. A profil és a jellemzők mindig csak a tanítórészből készülnek "
-                    "(nincs adatszivárgás).")
-        st.write(f"{user.name} értékelései: **{n}**")
+        st.markdown(f"Mindhárom résznek (filmek, sorozatok, könyvek) **saját modellje** van, és csak a saját "
+                    f"értékeléseiből tanul. Az **alapmodell** (embedding-kNN + műfaj-/személy-/kulcsszó-affinitás) "
+                    f"mindig működik. Legalább **{need}** értékelés után betanítható egy **Random Forest Regressor**, "
+                    f"amely a várható értékelésedet becsli. Ez csak akkor aktiválódik, ha rögzített véletlenmaggal "
+                    f"({c.settings.random_seed}) végzett 5-szörös keresztvalidációban legalább "
+                    f"{c.settings.ml_improvement_threshold:.0%}-kal kisebb RMSE-t ér el az alapmodellnél.")
+        st.write(f"{user.name} értékelései ebben a részben: **{n}**")
         col1, col2 = st.columns(2)
         if col1.button("Kiértékelés és tanítás", type="primary", disabled=n < need):
             with st.spinner("Keresztvalidáció és tanítás…"):
-                report = c.recommendations.train_user_model(user.id)
-            st.session_state["_last_eval"] = report
-        model, model_type = c.recommendations.active_model(user.id)
+                report = train()
+            st.session_state["_last_eval"] = (ml_media, report)
+        model, model_type = active()
         if model is not None and col2.button("Visszaállás az alapmodellre"):
-            c.recommendations.deactivate_model(user.id)
+            deactivate()
             st.rerun()
         st.write(f"Aktív modell: **{MODEL_LABELS_HU.get(model_type, model_type)}**")
-        report = st.session_state.get("_last_eval")
-        if report is not None and report.user_id == user.id:
+        stored = st.session_state.get("_last_eval")
+        if stored and stored[0] == ml_media and stored[1].user_id == user.id:
+            report = stored[1]
             (st.success if report.accepted else st.info)(report.message)
             if report.metrics:
                 df = pd.DataFrame(report.metrics).T.rename(index=MODEL_LABELS_HU)
                 df.columns = ["RMSE", "MAE", "Spearman-ρ"]
                 st.dataframe(df.style.format("{:.3f}"), width="stretch")
-        history = c.recommendations.model_history(user.id)
-        if history:
+        past = history()
+        if past:
             st.markdown("**Korábbi tanítások**")
             st.dataframe(pd.DataFrame([{
                 "Időpont": h.trained_at, "Eredmény": MODEL_LABELS_HU.get(h.model_type, h.model_type),
                 "Aktív": h.is_active, "Értékelések": h.n_ratings,
                 "RMSE (alap)": h.metrics.get("metrics", {}).get("baseline", {}).get("rmse"),
                 "RMSE (RF)": h.metrics.get("metrics", {}).get("random_forest", {}).get("rmse"),
-            } for h in history]), hide_index=True, width="stretch")
+            } for h in past]), hide_index=True, width="stretch")
 
 # --- Import / Export ------------------------------------------------------------------
 with tabs[5]:
@@ -261,3 +295,62 @@ with tabs[6]:
     if st.button("Gyorsítótárak ürítése"):
         st.cache_resource.clear()
         st.rerun()
+
+# --- Könyvadatbázis (Open Library) -----------------------------------------------------
+with tabs[7]:
+    from components.state import render_book_starter
+    from services.book_service import BOOK_SOURCES, BookError
+
+    book_counts = c.books.counts()
+    k = st.columns(4)
+    k[0].metric("Könyvek", book_counts["total"])
+    k[1].metric("Leírással", book_counts["detailed"])
+    k[2].metric("Ajánlásra kész", book_counts["embedded"])
+    k[3].metric("Magyarul is megjelent", book_counts["hungarian"])
+    st.caption("A könyvadatok az Open Libraryből (openlibrary.org) jönnek – ingyenes, API-kulcs nem kell. A könyvek "
+               "teljesen külön vannak a filmektől: saját értékelések, listák és ajánló. A leírások többnyire "
+               "angolul érhetők el; a magyar címet ott mutatjuk, ahol az Open Library ismeri a magyar kiadást.")
+    if book_counts["total"] == 0:
+        render_book_starter()
+    else:
+        with st.form("book_import_form"):
+            col1, col2 = st.columns(2)
+            source = col1.selectbox("Forrás", list(BOOK_SOURCES), format_func=lambda key: BOOK_SOURCES[key][0])
+            pages = col2.number_input("Oldalak (100 könyv/oldal)", 1, 50, 2,
+                                      help="Az import folytatható: a következő futás onnan indul, ahol az előző "
+                                           "abbahagyta. A meglévő könyvek nem duplikálódnak.")
+            run_books = st.form_submit_button("Import indítása / folytatása", type="primary")
+        if run_books:
+            bar = st.progress(0.0, text="Indítás…")
+            try:
+                report = c.books.run_import(source, int(pages), progress=lambda stage, d, t: bar.progress(
+                    min(d / max(t, 1), 1.0), text=f"{stage}: {d}/{t}"))
+                st.success(f"Kész: {report.pages} oldal, {report.new_books} új könyv, {report.embedded} vektor. "
+                           "A leírások a háttérben töltődnek le.")
+                for error in report.errors:
+                    st.warning(error)
+            except BookError as exc:
+                st.error(str(exc))
+        col1, col2 = st.columns(2)
+        with col1:
+            missing = book_counts["total"] - book_counts["detailed"]
+            st.markdown(f"**Hiányzó leírások:** {missing}")
+            if st.button("Leírások letöltése most", disabled=missing == 0):
+                bar = st.progress(0.0, text="Letöltés…")
+                done = c.books.fetch_missing_details(progress=lambda d, t: bar.progress(min(d / max(t, 1), 1.0),
+                                                                                         text=f"{d}/{t}"))
+                st.success(f"{done} adatlap letöltve.")
+        with col2:
+            pending_books = c.books.pending_embeddings()
+            st.markdown(f"**Vektorra váró könyvek:** {pending_books}")
+            if st.button("Könyvvektorok elkészítése", disabled=pending_books == 0):
+                bar = st.progress(0.0, text="Modell betöltése…")
+                done = c.books.generate_missing_embeddings(progress=lambda d, t: bar.progress(
+                    min(d / max(t, 1), 1.0), text=f"{d}/{t}"))
+                st.success(f"{done} könyvvektor elkészült.")
+        jobs = c.books.job_states()
+        if jobs:
+            st.markdown("**Könyvimport állapota**")
+            df = pd.DataFrame(jobs)[["label", "status", "next_page", "total_pages", "imported_count", "updated_at"]]
+            df.columns = ["Forrás", "Állapot", "Következő oldal", "Összes oldal", "Új könyvek", "Frissítve"]
+            st.dataframe(df, hide_index=True, width="stretch")

@@ -1,5 +1,6 @@
 import streamlit as st
 
+from components import nav
 from components.movie_card import render_grid, render_recommendation
 from components.person_picker import person_picker
 from components.state import current_user_id, get_container, require_user
@@ -8,9 +9,13 @@ from services.tmdb_service import TMDBError
 c = get_container()
 user = require_user()
 
-st.title("Kereső")
+media = nav.current_media()
+noun = "film" if media == "movie" else "sorozat"
+st.title(f"{'Film' if media == 'movie' else 'Sorozat'}kereső")
 
 similar_to = st.session_state.get("similar_to")
+if similar_to and (similar_to < 0) != (media == "tv"):
+    similar_to = None  # a másik rész „hasonlók” kérése: itt nem jelenítjük meg
 if similar_to:
     seed = c.movies.get_movie(similar_to)
     if seed is not None:
@@ -34,13 +39,13 @@ genres = c.movies.genre_map()
 with st.container(border=True):
     person = person_picker("Színész, rendező vagy alkotó munkái (opcionális)")
     if person:
-        st.caption(f"Csak azok a filmek és sorozatok, amelyekben {person[1]} szerepel, vagy amelyeket rendezett / "
+        st.caption(f"Csak azok a {noun}ok, amelyekben {person[1]} szerepel, vagy amelyeket rendezett / "
                    "alkotott. A többi szűrő is érvényes.")
-KINDS = {"all": "Mind", "movie": "Filmek", "tv": "Sorozatok"}
-with st.form("search_form", border=False):
-    col1, col_kind, col2 = st.columns([3, 1.3, 1])
-    query = col1.text_input("Cím (magyar vagy eredeti)", placeholder="pl. Eredet, Inception, Trónok harca…")
-    kind = col_kind.segmented_control("Típus", list(KINDS), format_func=KINDS.get, default="all") or "all"
+kind = media
+with st.form(f"search_form_{media}", border=False):
+    col1, col2 = st.columns([3, 1])
+    query = col1.text_input("Cím (magyar vagy eredeti)",
+                            placeholder="pl. Eredet, Inception…" if media == "movie" else "pl. Trónok harca, Friends…")
     order = col2.selectbox("Rendezés", ["popularity", "vote_average", "vote_count", "year", "title"],
                            format_func={"popularity": "Népszerűség", "vote_average": "Közösségi értékelés",
                                         "vote_count": "Szavazatok száma", "year": "Év (újabb elöl)",
@@ -67,7 +72,7 @@ if online and query.strip():
 results = c.movies.search(query=query, genre_ids=genre_ids, year_from=years[0] if years[0] > 1920 else None,
                           year_to=years[1] if years[1] < 2030 else None, min_vote=min_vote or None,
                           order=order, limit=60, person_ids=(person[0],) if person else (),
-                          media_type=None if kind == "all" else kind)
+                          media_type=kind)
 st.caption(f"{len(results)} találat (legfeljebb 60)")
 if results:
     render_grid(results, key="search", per_row=6, statuses=c.users.all_statuses(current_user_id()))

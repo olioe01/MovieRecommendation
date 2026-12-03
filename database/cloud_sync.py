@@ -32,16 +32,16 @@ from sqlalchemy.engine import Connection
 
 from core.version import APP_VERSION
 from database.connection import Database
-from database.models import (EpisodeProgress, Genre, GenrePreference, Movie, Rating, RecommendationLog, SyncSnapshot,
-                             User, UserMovieEntry, utcnow)
+from database.models import (Book, BookRating, EpisodeProgress, Genre, GenrePreference, Movie, Rating,
+                             RecommendationLog, SyncSnapshot, User, UserMovieEntry, utcnow)
 from database.sync import VERSION_KEY, deleted_profiles, get_meta, merge_database, set_meta
 
 logger = logging.getLogger(__name__)
 
 FORMAT = 1                     # a felhős szinkrontábla formátuma
 _LOCK_ID = 7_310_552_401       # PostgreSQL advisory lock: egyszerre egy gép ír
-USER, RATING = "user", "rating"
-ENTITIES = (USER, RATING)
+USER, RATING, BOOK_RATING = "user", "rating", "book_rating"
+ENTITIES = (USER, RATING, BOOK_RATING)   # a régebbi verziók a könyves rekordokat egyszerűen átugorják
 
 cloud_metadata = MetaData()
 sync_records = Table(
@@ -64,7 +64,11 @@ _users = User.__table__
 _ratings = Rating.__table__
 _movies = Movie.__table__
 _snapshot = SyncSnapshot.__table__
+_books = Book.__table__
+_book_ratings = BookRating.__table__
 STUB_FIELDS = ("media_type", "title", "original_title", "release_date", "release_year", "poster_path")
+BOOK_STUB_FIELDS = ("title", "original_title", "title_hu", "authors", "first_publish_year", "cover_id", "pages",
+                    "subjects", "genres", "languages", "has_hungarian")
 
 
 # --- Segédfüggvények -------------------------------------------------------------------
@@ -134,7 +138,31 @@ def collect_state(conn: Connection) -> dict[tuple[str, str], Item]:
             {"score": float(r.score), "aspects": r.aspects or {}, "review": r.review, "source": r.source,
              "created_at": _iso(r.created_at), "updated_at": _iso(r.updated_at)},
             ts=r.updated_at or r.created_at, stub=stubs.get(r.movie_id))
+
+    if inspect(conn).has_table(_book_ratings.name):
+        rows = conn.execute(select(_book_ratings.c.user_id, _book_ratings.c.book_id, _book_ratings.c.score,
+                                   _book_ratings.c.aspects, _book_ratings.c.review, _book_ratings.c.source,
+                                   _book_ratings.c.created_at, _book_ratings.c.updated_at)).all()
+        book_stubs = _book_stubs(conn, {r.book_id for r in rows})
+        for r in rows:
+            name = names.get(r.user_id)
+            if name is None:
+                continue
+            state[(BOOK_RATING, _key(name, int(r.book_id)))] = Item(
+                {"score": float(r.score), "aspects": r.aspects or {}, "review": r.review, "source": r.source,
+                 "created_at": _iso(r.created_at), "updated_at": _iso(r.updated_at)},
+                ts=r.updated_at or r.created_at, stub=book_stubs.get(r.book_id))
     return state
+
+
+def _book_stubs(conn: Connection, book_ids: set[int]) -> dict[int, dict]:
+    out: dict[int, dict] = {}
+    ids = list(book_ids)
+    for start in range(0, len(ids), 500):
+        cols = [_books.c.id] + [_books.c[f] for f in BOOK_STUB_FIELDS]
+        for row in conn.execute(select(*cols).where(_books.c.id.in_(ids[start:start + 500]))).mappings():
+            out[row["id"]] = {f: row[f] for f in BOOK_STUB_FIELDS if row[f] is not None}
+    return out
 
 
 def _stubs(conn: Connection, movie_ids: set[int]) -> dict[int, dict]:
@@ -175,6 +203,7 @@ class SyncResult:
     pushed: int = 0
     users: set[int] = field(default_factory=set)       # helyi profilazonosítók, amelyek változtak
     new_movies: set[int] = field(default_factory=set)  # csonkként létrehozott filmek (adatlap kell)
+    new_books: set[int] = field(default_factory=set)   # csonkként létrehozott könyvek (vektor, adatlap kell)
 
 
 # --- Szinkronmotor ---------------------------------------------------------------------
@@ -192,6 +221,7 @@ class CloudSync:
         self._pending = threading.Event()
         self._worker: Optional[threading.Thread] = None
         self.new_movies: set[int] = set()   # csonkként létrehozott filmek, adatlapra várnak
+        self.new_books: set[int] = set()    # csonkként létrehozott könyvek
         self.machine_id = get_meta(local, "machine_id") or str(uuid.uuid4())
         set_meta(local, "machine_id", self.machine_id)
 
@@ -349,9 +379,10 @@ class CloudSync:
             self.status.last_sync = utcnow()
             self.status.pulled, self.status.pushed = result.pulled, result.pushed
             self.new_movies |= result.new_movies
+            self.new_books |= result.new_books
             if result.pulled or result.pushed:
                 logger.info("Felhős szinkron: %s érkezett, %s feltöltve", result.pulled, result.pushed)
-        if self.on_applied and (result.users or result.new_movies):
+        if self.on_applied and (result.users or result.new_movies or result.new_books):
             try:
                 self.on_applied(result)
             except Exception:  # noqa: BLE001
@@ -369,6 +400,10 @@ class CloudSync:
                 conn.execute(_snapshot.delete())
             set_meta(self.local, seq_key, "0")
             set_meta(self.local, owner_key, self.digest)
+        if get_meta(self.local, "sync_has_books") != "1":
+            # A könyvek előtti (≤ 1.6.x) verzió átugrotta a könyves rekordokat: egyszer mindent újra lekérünk.
+            set_meta(self.local, seq_key, "0")
+            set_meta(self.local, "sync_has_books", "1")
         with self.local.engine.connect() as conn:
             snap = {(r.entity, r.key): r.hash for r in conn.execute(select(_snapshot))}
         return snap, int(get_meta(self.local, seq_key) or 0)
@@ -397,7 +432,8 @@ class CloudSync:
             # 1) A felhő változásainak alkalmazása helyben (ütközésnél a frissebb nyer)
             with self.local.engine.begin() as lconn:
                 applier = _Applier(lconn)
-                order = {(USER, False): 0, (RATING, False): 1, (RATING, True): 2, (USER, True): 3}
+                order = {(USER, False): 0, (RATING, False): 1, (BOOK_RATING, False): 1, (RATING, True): 2,
+                         (BOOK_RATING, True): 2, (USER, True): 3}
                 for rec in sorted(remote, key=lambda r: (order.get((r.entity, bool(r.deleted)), 9), r.seq)):
                     if rec.entity not in ENTITIES:
                         continue
@@ -421,6 +457,7 @@ class CloudSync:
                         _snap_set(lconn, k, None)
                 result.users |= applier.touched_users
                 result.new_movies |= applier.new_movies
+                result.new_books |= applier.new_books
                 _snap_set_meta(lconn, seq_key, max_seq)
 
             # 2) A helyi változások feltöltése (újraszámolva, a most alkalmazottak után)
@@ -518,6 +555,7 @@ class _Applier:
         self.conn = conn
         self.touched_users: set[int] = set()
         self.new_movies: set[int] = set()
+        self.new_books: set[int] = set()
 
     def _user_id(self, name: str) -> Optional[int]:
         return self.conn.execute(select(_users.c.id).where(_users.c.name == name)).scalar()
@@ -534,6 +572,22 @@ class _Applier:
         self.conn.execute(_movies.insert().values(id=movie_id, adult=False, details_fetched=False,
                                                   created_at=now, updated_at=now, **values))
         self.new_movies.add(movie_id)
+        return True
+
+    def _ensure_book(self, book_id: int, stub: Optional[dict]) -> bool:
+        if self.conn.execute(select(_books.c.id).where(_books.c.id == book_id)).scalar() is not None:
+            return True
+        if not stub:
+            return False
+        now = utcnow()
+        values = {f: stub.get(f) for f in BOOK_STUB_FIELDS}
+        values["title"] = values.get("title") or f"#{book_id}"
+        for f in ("authors", "subjects", "genres", "languages"):
+            values[f] = values.get(f) or []
+        values["has_hungarian"] = bool(values.get("has_hungarian"))
+        self.conn.execute(_books.insert().values(id=book_id, details_fetched=False, created_at=now, updated_at=now,
+                                                 **values))
+        self.new_books.add(book_id)
         return True
 
     def apply(self, entity: str, key: str, body: dict, deleted: bool,
@@ -582,6 +636,27 @@ class _Applier:
             if not self.conn.execute(_ratings.update().where(where).values(**values)).rowcount:
                 self.conn.execute(_ratings.insert().values(
                     user_id=uid, movie_id=movie_id, created_at=_dt(data.get("created_at")) or utcnow(), **values))
+            self.touched_users.add(uid)
+            return True
+
+        if entity == BOOK_RATING:
+            name, book_id = parts[0], int(parts[1])
+            uid = self._user_id(name)
+            if uid is None:
+                return False
+            where = (_book_ratings.c.user_id == uid) & (_book_ratings.c.book_id == book_id)
+            if deleted:
+                self.conn.execute(_book_ratings.delete().where(where))
+                self.touched_users.add(uid)
+                return True
+            if not self._ensure_book(book_id, body.get("m")):
+                return False
+            values = {"score": float(data["score"]), "aspects": data.get("aspects") or {},
+                      "review": data.get("review"), "source": data.get("source") or "manual",
+                      "updated_at": _dt(data.get("updated_at")) or utcnow()}
+            if not self.conn.execute(_book_ratings.update().where(where).values(**values)).rowcount:
+                self.conn.execute(_book_ratings.insert().values(
+                    user_id=uid, book_id=book_id, created_at=_dt(data.get("created_at")) or utcnow(), **values))
             self.touched_users.add(uid)
             return True
         return False

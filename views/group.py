@@ -2,15 +2,20 @@ import streamlit as st
 
 from ai.facets import MOODS
 from ai.recommender import RecommendationRequest
+from components import nav
 from components.movie_card import esc, render_recommendation
 from components.state import current_user_id, get_container, require_catalog
 
 c = get_container()
 require_catalog()
 
-st.title("Közös nézés")
-st.caption("Olyan filmeket keresünk, amelyek várhatóan mindenkinek tetszenek. Az algoritmus nem csak az átlagot "
-           "nézi: bünteti azokat a filmeket, amelyek valakinek várhatóan nem tetszenének.")
+media = nav.current_media()
+noun = "film" if media == "movie" else "sorozat"
+st.title(f"Közös {noun}nézés")
+plural = "sorozatokat" if media == "tv" else "filmeket"
+st.caption(f"Olyan {plural} keresünk, amelyek várhatóan mindenkinek tetszenek. Az algoritmus nem csak az átlagot "
+           f"nézi: bünteti azokat a {plural}, amelyek valakinek várhatóan nem tetszenének. Mindenkinél csak a "
+           f"{noun}értékelései számítanak.")
 
 users = c.users.list_users()
 if len(users) < 2:
@@ -30,8 +35,6 @@ if len(selected) >= 2:
     strictness = col1.slider("Kompromisszum szigorúsága", 0.0, 1.0, 0.6, 0.05,
                              help="0 = csak a súlyozott átlag; 1 = erős büntetés, ha valakinek nem tetszene. "
                                   "0,5 felett vétó: kiesik, ami valakinél 4,5 alatti várható értékelést kap.")
-    group_media = col1.segmented_control("Mit nézzetek?", ["movie", "tv", "all"], default="movie",
-                                         format_func={"movie": "Film", "tv": "Sorozat", "all": "Mindkettő"}.get, key="group_media") or "movie"
     exclude_seen = col2.checkbox("Csak olyat, amit egyik résztvevő sem látott", value=True)
     mood_keys = col2.multiselect("Közös hangulat (opcionális)", [m.key for m in MOODS],
                                  format_func={m.key: m.label for m in MOODS}.get)
@@ -41,17 +44,17 @@ if len(selected) >= 2:
     if st.button("Közös ajánlás", icon=":material/group:", type="primary", width="stretch"):
         request = RecommendationRequest(limit=count, mood_weights={k: 1.0 for k in mood_keys},
                                         query=query.strip() or None, context_weight=0.5, context="group",
-                                        media_type=group_media)
+                                        media_type=media, profile_source=media)
         with st.spinner("Közös rangsor számítása…"):
             results = c.recommendations.group_recommend(selected, weights, request, strictness=strictness,
                                                         exclude_seen_by_any=exclude_seen)
-        st.session_state["_group_results"] = (tuple(selected), results)
+        st.session_state[f"_group_results_{media}"] = (tuple(selected), results)
 
-    stored = st.session_state.get("_group_results")
+    stored = st.session_state.get(f"_group_results_{media}")
     if stored and stored[0] == tuple(selected):
         results = stored[1]
         if not results:
-            st.info("Nincs olyan film, ami a feltételeknek megfelelne. Lazíts a szigorúságon vagy a szűrőkön.")
+            st.info(f"Nincs olyan {noun}, ami a feltételeknek megfelelne. Lazíts a szigorúságon vagy a szűrőkön.")
         movies = {m.id: m for m in c.movies.get_movies([r.movie_id for r in results])}
         for i, rec in enumerate(results):
             movie = movies.get(rec.movie_id)

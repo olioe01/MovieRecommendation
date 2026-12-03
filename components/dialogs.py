@@ -103,13 +103,13 @@ def details_dialog(movie_id: int) -> None:
             st.write("**Szereplők:** " + ", ".join(p.name for p in movie.cast[:8]))
         people = (movie.directors + movie.cast)[:7]
         if people:
-            st.caption("Filmjeik a Filmkeresőben:")
+            st.caption("Munkáik a " + ("Sorozatkeresőben:" if movie.is_tv else "Filmkeresőben:"))
             cols = st.columns(4)
             for i, person in enumerate(people):
                 if cols[i % 4].button(person.name, key=f"person_{movie_id}_{person.id}", width="stretch"):
                     from components.person_picker import open_person_search
 
-                    open_person_search(person.name)
+                    open_person_search(person.name, "tv" if movie.is_tv else "movie")
                     st.rerun()
         if movie.keywords:
             st.caption("TMDB-kulcsszavak: " + ", ".join(movie.keyword_names[:15]))
@@ -141,6 +141,11 @@ def render_pending_dialog() -> None:
     if not pending:
         return
     kind, movie_id = pending
+    if kind.startswith("book_"):
+        from components.book_card import render_book_dialog
+
+        render_book_dialog(kind, movie_id)
+        return
     if kind == "rate":
         rating_dialog(movie_id)
     elif kind == "details":

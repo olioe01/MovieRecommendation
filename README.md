@@ -1,6 +1,9 @@
-# Filmajánló – helyben futó, MI-alapú személyre szabott filmajánló
+# Filmajánló – helyben futó, MI-alapú személyre szabott film-, sorozat- és könyvajánló
 
-A program a filmértékeléseidből megtanulja az ízlésedet, és egyre pontosabb ajánlásokat ad.
+A program az értékeléseidből megtanulja az ízlésedet, és egyre pontosabb ajánlásokat ad. Három, egymástól
+**teljesen független** része van – **Filmek**, **Sorozatok** és **Könyvek** –, mindegyik a bal oldali menüben
+lenyitható, saját értékeléssel és ajánlással, és mindegyik **csak a saját értékeléseiből tanul** (filmet a
+filmes, sorozatot a sorozatos, könyvet a könyves adataidból ajánl).
 Az ajánlás teljes egészében **a saját gépeden** készül: nincs ChatGPT, külső LLM vagy fizetős
 MI-szolgáltatás. Külső hálózatot csak a filmadatok letöltése (TMDB API) és az embeddingmodell
 első letöltése (Hugging Face) használ. GPU nem kell.
@@ -20,6 +23,7 @@ első letöltése (Hugging Face) használ. GPU nem kell.
 | Tanítható modell | Random Forest Regressor, amely csak akkor aktiválódik, ha keresztvalidációban mérhetően jobb az alapmodellnél |
 | Profiltörlés | A Profilok oldalon (és a Beállításokban) **csak jelszóval**; a jelszónak csak a sózott PBKDF2-hash-e van a kódban (`core/profile_guard.py`, felülírható a `PROFILE_DELETE_PASSWORD_HASH` változóval). A törölt profilt a szinkron más gépek régi helyi adataiból sem hozza vissza |
 | Profilok | Az összes profil áttekintése, kinek mi tetszett, kereshető és szűrhető lista (profil, műfaj, pontszám, kedvenc, vélemény), filmenkénti összehasonlítás |
+| Könyvek | Open Library-adatok (ingyenes, **API-kulcs nélkül**), egy kattintásos kezdőcsomag (kb. 1500 ismert könyv műfajonként, magyar irodalommal), magyar kiadási cím, ahol ismert. **Ismerkedés** oldal azoknak is, akik keveset olvastak: „Érdekel / Nem érdekel / Olvasandó” jelölés vagy pontszám – mind tanítja az ajánlót. Olvasási haladás oldalszámmal, félbehagyott könyvek, szerző szerinti ajánlás, hangulat és szabadszöveges kérés („rövid, elgondolkodtató sci-fi”), saját statisztika és saját Random Forest-modell |
 | Statisztikák | Megfigyelt vs. becsült preferenciák, eloszlás, kedvenc műfajok/rendezők/színészek/témák, ajánlások eredményessége, ízlésprofil változása |
 | Adatmozgatás | Profil export/import (JSON), értékelések (CSV), teljes filmkatalógus (JSON/CSV) |
 

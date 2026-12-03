@@ -409,6 +409,7 @@ class TrainedModel(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    media: Mapped[str] = mapped_column(String(10), default="movie")   # movie | tv | book
     model_type: Mapped[str] = mapped_column(String(30))   # random_forest | blend
     path: Mapped[str] = mapped_column(String(500))
     model_blob: Mapped[Optional[bytes]] = mapped_column(LargeBinary, deferred=True)
@@ -416,3 +417,121 @@ class TrainedModel(Base):
     metrics: Mapped[dict] = mapped_column(JSON, default=dict)
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     trained_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# --- Könyvek (a filmektől teljesen független táblák) ---------------------------------
+OL_COVER_BASE = "https://covers.openlibrary.org/b/id/"
+
+
+class Book(Base):
+    """Egy könyv (az Open Library „mű” szintje: egy regény minden kiadása egy tétel).
+
+    Az ``id`` az Open Library mű-azonosítójának száma: ``/works/OL82563W`` → 82563."""
+
+    __tablename__ = "books"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(500))                 # megjelenített (magyar, ha van) cím
+    original_title: Mapped[Optional[str]] = mapped_column(String(500))
+    title_hu: Mapped[Optional[str]] = mapped_column(String(500))     # magyar kiadás címe
+    authors: Mapped[list] = mapped_column(JSON, default=list)        # [{"id": 23919, "name": "J. K. Rowling"}]
+    first_publish_year: Mapped[Optional[int]] = mapped_column(Integer, index=True)
+    description: Mapped[Optional[str]] = mapped_column(Text)
+    first_sentence: Mapped[Optional[str]] = mapped_column(Text)
+    subjects: Mapped[list] = mapped_column(JSON, default=list)       # tisztított kulcsszavak
+    genres: Mapped[list] = mapped_column(JSON, default=list)         # core.book_genres azonosítók
+    languages: Mapped[list] = mapped_column(JSON, default=list)      # pl. ["eng", "hun"]
+    has_hungarian: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    pages: Mapped[Optional[int]] = mapped_column(Integer)
+    cover_id: Mapped[Optional[int]] = mapped_column(Integer)
+    rating_average: Mapped[Optional[float]] = mapped_column(Float)   # 0–10 skálán (OL: 1–5 × 2)
+    rating_count: Mapped[Optional[int]] = mapped_column(Integer)
+    readers: Mapped[Optional[int]] = mapped_column(Integer, index=True)  # OL olvasónapló-bejegyzések (népszerűség)
+    edition_count: Mapped[Optional[int]] = mapped_column(Integer)
+
+    details_fetched: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    details_fetched_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    embedding: Mapped[Optional[bytes]] = mapped_column(LargeBinary)
+    embedding_model: Mapped[Optional[str]] = mapped_column(String(255))
+    embedding_hash: Mapped[Optional[str]] = mapped_column(String(64))
+    embedding_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    # --- Kényelmi tulajdonságok (a filmkártyákkal azonos nevek, ahol értelmes) ---
+    @property
+    def ol_key(self) -> str:
+        return f"/works/OL{self.id}W"
+
+    @property
+    def author_names(self) -> list[str]:
+        return [a.get("name", "") for a in (self.authors or []) if a.get("name")]
+
+    @property
+    def author_ids(self) -> list[int]:
+        return [int(a["id"]) for a in (self.authors or []) if a.get("id")]
+
+    @property
+    def author_text(self) -> str:
+        return ", ".join(self.author_names[:3]) or "Ismeretlen szerző"
+
+    @property
+    def genre_names(self) -> list[str]:
+        from core.book_genres import BOOK_GENRE_NAMES
+
+        return [BOOK_GENRE_NAMES[g] for g in (self.genres or []) if g in BOOK_GENRE_NAMES]
+
+    def cover_url(self, size: str = "M") -> Optional[str]:
+        return f"{OL_COVER_BASE}{self.cover_id}-{size}.jpg" if self.cover_id else None
+
+    @property
+    def openlibrary_url(self) -> str:
+        return f"https://openlibrary.org{self.ol_key}"
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<Book {self.id} {self.title!r}>"
+
+
+class BookRating(Base):
+    __tablename__ = "book_ratings"
+    __table_args__ = (UniqueConstraint("user_id", "book_id", name="uq_book_rating"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id", ondelete="CASCADE"), index=True)
+    score: Mapped[float] = mapped_column(Float)
+    aspects: Mapped[dict] = mapped_column(JSON, default=dict)
+    review: Mapped[Optional[str]] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(20), default="manual")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    book: Mapped[Book] = relationship(lazy="joined")
+
+
+class BookEntry(Base):
+    """Könyves listák (elolvasott, most olvasom, olvasandó, érdekel …); olvasásnál az aktuális oldal."""
+
+    __tablename__ = "book_entries"
+    __table_args__ = (
+        UniqueConstraint("user_id", "book_id", "list_type", name="uq_book_entry"),
+        Index("ix_book_entry_user_type", "user_id", "list_type"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id", ondelete="CASCADE"))
+    list_type: Mapped[str] = mapped_column(String(20))
+    current_page: Mapped[Optional[int]] = mapped_column(Integer)   # csak a „most olvasom” listán
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    book: Mapped[Book] = relationship(lazy="joined")
+
+
+class BookGenrePreference(Base):
+    __tablename__ = "book_genre_preferences"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    genre_id: Mapped[int] = mapped_column(Integer, primary_key=True)   # core.book_genres
+    preference: Mapped[int] = mapped_column(Integer)  # +1 kedvelt, -1 nem kedvelt

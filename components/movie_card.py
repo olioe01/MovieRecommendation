@@ -99,7 +99,7 @@ def _act(action: str, movie_id: int, title: str) -> None:
             flash(f"{'Kedvencekhez adva' if added else 'Kivéve a kedvencek közül'}: {title}", "❤️")
         elif action == "similar":
             st.session_state["similar_to"] = movie_id
-            st.session_state["navigate_to"] = "search"
+            st.session_state["navigate_to"] = "tv_search" if movie_id < 0 else "movie_search"
         elif action == "undismiss":
             c.users.remove_from_list(user_id, movie_id, ListType.DISMISSED)
             flash(f"Visszavonva: {title}", "↩️")
@@ -226,7 +226,8 @@ def render_recommendation(movie, rec, key: str, extra_html: str = "", statuses: 
                             unsafe_allow_html=True)
                 similar = getattr(rec, "similar_liked", None)
                 if similar:
-                    st.caption("Hasonló, korábban kedvelt filmjeid: " + ", ".join(
+                    st.caption(("Hasonló, korábban kedvelt sorozataid: " if getattr(movie, "is_tv", False)
+                                else "Hasonló, korábban kedvelt filmjeid: ") + ", ".join(
                         f"{s['title']} ({s['user_score']:g}/10, hasonlóság {s['similarity']:.2f})" for s in similar))
             if extra_html:
                 st.markdown(extra_html, unsafe_allow_html=True)

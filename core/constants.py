@@ -57,6 +57,34 @@ ASPECTS: list[tuple[str, str]] = [
 ASPECT_KEYS = [key for key, _ in ASPECTS]
 ASPECT_LABELS = dict(ASPECTS)
 
+# Könyveknél ugyanezek, plusz két olvasásra jellemző szempont.
+BOOK_ASPECTS: list[tuple[str, str]] = ASPECTS + [
+    ("style", "Nyelvezet, stílus"),
+    ("readability", "Olvasmányosság"),
+]
+BOOK_ASPECT_KEYS = [key for key, _ in BOOK_ASPECTS]
+ALL_ASPECT_LABELS = dict(BOOK_ASPECTS)
+
+
+class BookList(str, Enum):
+    """Könyves listák."""
+
+    READ = "read"                # Elolvasott (értékeléssel vagy anélkül)
+    READING = "reading"          # Most olvasom
+    DNF = "dnf"                  # Félbehagytam
+    FAVORITE = "favorite"        # Kedvenc
+    TO_READ = "to_read"          # Olvasandó
+    INTERESTED = "interested"    # Érdekel
+    DISMISSED = "dismissed"      # Nem érdekel
+    NOT_READ = "not_read"        # Ismerkedésnél: „nem olvastam”
+
+
+BOOK_LIST_LABELS = {
+    BookList.READ: "Elolvasott", BookList.READING: "Most olvasom", BookList.DNF: "Félbehagyott",
+    BookList.FAVORITE: "Kedvenc", BookList.TO_READ: "Olvasandó", BookList.INTERESTED: "Érdekel",
+    BookList.DISMISSED: "Nem érdekel", BookList.NOT_READ: "Nem olvastam",
+}
+
 MIN_SCORE = 1
 MAX_SCORE = 10
 

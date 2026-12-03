@@ -48,6 +48,34 @@ class RecommendationRequest:
     profile_source: str = "all"           # milyen adatokból tanuljon: "all" | "movie" | "tv"
 
 
+@dataclass(frozen=True)
+class Vocab:
+    """Az indoklások szóhasználata (filmek/sorozatok vagy könyvek)."""
+
+    item: str = "film"                       # „… ez a film”
+    item_plural_poss: str = "filmjeidhez"    # „Hasonló a nagyra értékelt filmjeidhez”
+    item_count: str = "film"                 # „(3 film)”
+    item_acc_poss: str = "filmjét"           # „4 filmjét átlagosan …”
+    item_to: str = "filmhez"                 # „hasonlóság a(z) X filmhez”
+    item_onto: str = "filmre"                # „Hasonlít a gyengébbre értékelt X filmre”
+    creator: str = "Rendező"
+    creator_work: str = "A keresett rendező filmje: "
+    same_creator: str = "Ugyanaz a rendező: "
+    source: str = "TMDB"
+    keyword: str = "TMDB-kulcsszó"
+    keywords: str = "TMDB-kulcsszavak"
+    themes_from: str = "Kedvelt témák a filmjeid alapján (TMDB-kulcsszavak): "
+    cold_start: str = ("Még kevés értékelésed van, ezért az ajánlás nagyobb részben a közösségi "
+                       "értékelésen és a megadott műfajokon alapul.")
+
+
+MOVIE_VOCAB = Vocab()
+TV_VOCAB = Vocab(item="sorozat", item_plural_poss="sorozataidhoz", item_count="sorozat",
+                 item_acc_poss="sorozatát", item_to="sorozathoz", item_onto="sorozatra", creator="Alkotó",
+                 creator_work="A keresett alkotó sorozata: ", same_creator="Ugyanaz az alkotó: ",
+                 themes_from="Kedvelt témák a sorozataid alapján (TMDB-kulcsszavak): ")
+
+
 @dataclass
 class Recommendation:
     movie_id: int
@@ -102,8 +130,9 @@ class Recommender:
 
     def __init__(self, catalog, scorer: ProfileScorer, mood_bank: FacetBank,
                  encode_query: Callable[[str], np.ndarray],
-                 interpreter: Optional[QueryInterpreter] = None) -> None:
+                 interpreter: Optional[QueryInterpreter] = None, vocab: Vocab = MOVIE_VOCAB) -> None:
         self.catalog = catalog
+        self.vocab = vocab
         self.scorer = scorer
         self.mood_bank = mood_bank
         self.encode_query = encode_query
@@ -294,6 +323,12 @@ class Recommender:
         )
 
     # --- Indoklás ------------------------------------------------------------------
+    def vocab_for(self, row: int) -> Vocab:
+        """Filmes katalógusban a sorozatokról sorozatként beszélünk."""
+        if self.vocab is MOVIE_VOCAB and bool(self.catalog.is_tv[row]):
+            return TV_VOCAB
+        return self.vocab
+
     def tags(self, row: int, top: int = 3) -> tuple[list[str], list[str]]:
         """Hangulati címkék: TMDB-adatokkal alátámasztott vs. csak szemantikailag becsült."""
         verified, estimated = [], []
@@ -307,7 +342,7 @@ class Recommender:
             key = bank.keys[j]
             ev = bank.evidence(row, key)
             if ev["keywords"]:
-                verified.append(f"{ev['label']} (TMDB-kulcsszó: {', '.join(ev['keywords'][:2])})")
+                verified.append(f"{ev['label']} ({self.vocab.keyword}: {', '.join(ev['keywords'][:2])})")
             elif ev["genres"]:
                 verified.append(f"{ev['label']} (műfaj: {', '.join(ev['genres'][:2])})")
             elif ev["semantic_z"] > 1.2:
@@ -317,6 +352,7 @@ class Recommender:
     def explain(self, profile: TasteProfile, row: int, scored: ScoredCandidates, i: int,
                 request: RecommendationRequest) -> tuple[list[str], list[str]]:
         cat = self.catalog
+        v = self.vocab_for(row)
         reasons: list[str] = []
         warnings: list[str] = []
         contrib = {k: float(v[i]) for k, v in scored.contributions.items()}
@@ -328,7 +364,7 @@ class Recommender:
                     continue
                 ev = self.mood_bank.evidence(row, key)
                 if ev["keywords"]:
-                    mood_bits.append(f"{ev['label']} – TMDB-kulcsszó: {', '.join(ev['keywords'][:2])}")
+                    mood_bits.append(f"{ev['label']} – {self.vocab.keyword}: {', '.join(ev['keywords'][:2])}")
                 elif ev["genres"]:
                     mood_bits.append(f"{ev['label']} – műfaj: {', '.join(ev['genres'][:2])}")
                 elif ev["semantic_z"] > 0.8:
@@ -345,21 +381,21 @@ class Recommender:
             directors = [cat.person_names.get(p, "?") for p in cat.directors[row] if p in wanted_people]
             actors = [cat.person_names.get(p, "?") for p in cat.cast[row] if p in wanted_people]
             if directors:
-                reasons.append("A keresett rendező filmje: " + ", ".join(directors))
+                reasons.append(v.creator_work + ", ".join(directors))
             if actors:
                 reasons.append("Szerepel benne: " + ", ".join(actors))
 
         neighbors = self.scorer.neighbors(profile, row)
         if neighbors:
             names = ", ".join(f"{cat.titles[cat.index[m]]} ({s:g}/10)" for m, s, _ in neighbors[:3])
-            reasons.append(f"Hasonló a nagyra értékelt filmjeidhez: {names}")
+            reasons.append(f"Hasonló a nagyra értékelt {v.item_plural_poss}: {names}")
 
         liked_genres = []
         for g in cat.genres[row]:
             aff = profile.genre_affinity.get(g, 0.0)
             stats = profile.genre_stats.get(g)
             if aff > 0.25 and stats and stats[0] >= 2:
-                liked_genres.append(f"{cat.genre_label(g)} (átlagod {stats[1]:.1f}, {stats[0]} film)")
+                liked_genres.append(f"{cat.genre_label(g)} (átlagod {stats[1]:.1f}, {stats[0]} {v.item_count})")
         if liked_genres:
             reasons.append("Átlag felett értékelt műfaj: " + ", ".join(liked_genres[:2]))
         explicit_liked = [cat.genre_label(g) for g in cat.genres[row] if profile.explicit_genres.get(g, 0) > 0]
@@ -369,7 +405,7 @@ class Recommender:
         for d in cat.directors[row]:
             stats = profile.director_stats.get(d)
             if stats and profile.director_affinity.get(d, 0) > 0.2:
-                reasons.append(f"Rendező: {cat.person_names.get(d, '?')} – {stats[0]} filmjét átlagosan "
+                reasons.append(f"{v.creator}: {cat.person_names.get(d, '?')} – {stats[0]} {v.item_acc_poss} átlagosan "
                                f"{stats[1]:.1f}-re értékelted")
                 break
         actor_bits = []
@@ -383,15 +419,15 @@ class Recommender:
         shared_kw = [cat.keyword_names.get(k, "") for k in cat.keywords[row]
                      if profile.keyword_affinity.get(k, 0) > 0.2 and profile.keyword_stats.get(k, (0,))[0] >= 2]
         if shared_kw:
-            reasons.append("Kedvelt témák a filmjeid alapján (TMDB-kulcsszavak): " + ", ".join(shared_kw[:4]))
+            reasons.append(v.themes_from + ", ".join(shared_kw[:4]))
 
         if contrib.get("aspect", 0) > 0.08 and profile.aspect_preference:
             top_aspects = sorted(profile.aspect_preference.items(), key=lambda x: -x[1])[:2]
-            from core.constants import ASPECT_LABELS
+            from core.constants import ALL_ASPECT_LABELS as ASPECT_LABELS
             labels = ", ".join(ASPECT_LABELS.get(k, k) for k, v in top_aspects if v > 0)
             if labels:
                 reasons.append(f"A részletes értékeléseid szerint fontos neked: {labels} – "
-                               "ez a film ezekben erősnek tűnik (becslés)")
+                               f"ez a {v.item} ezekben erősnek tűnik (becslés)")
 
         if contrib.get("explicit_genre", 0) < 0:
             disliked = [cat.genre_label(g) for g in cat.genres[row] if profile.explicit_genres.get(g, 0) < 0]
@@ -400,16 +436,15 @@ class Recommender:
         disliked_match = self.scorer.closest_disliked(profile, row)
         if disliked_match:
             m, s, sim = disliked_match
-            warnings.append(f"Hasonlít a gyengébbre értékelt {cat.titles[cat.index[m]]} filmre ({s:g}/10)")
+            warnings.append(f"Hasonlít a gyengébbre értékelt {cat.titles[cat.index[m]]} {v.item_onto} ({s:g}/10)")
 
         votes = cat.vote_count[row]
         avg = cat.vote_average[row]
         if cat.quality_z[row] > 0.8 and np.isfinite(avg) and np.isfinite(votes):
-            reasons.append(f"Kiemelkedő közösségi értékelés: {avg:.1f}/10 ({int(votes):,} szavazat, TMDB)"
-                           .replace(",", " "))
+            count = f"{int(votes):,}".replace(",", " ")
+            reasons.append(f"Kiemelkedő közösségi értékelés: {avg:.1f}/10 ({count} szavazat, {v.source})")
         if profile.confidence < 0.4:
-            reasons.append("Még kevés értékelésed van, ezért az ajánlás nagyobb részben a közösségi "
-                           "értékelésen és a megadott műfajokon alapul.")
+            reasons.append(v.cold_start)
         if not reasons:
             reasons.append("Általános illeszkedés az eddigi értékeléseidhez (gyenge jel).")
         return reasons, warnings
@@ -443,16 +478,17 @@ class Recommender:
     def _similar_item(self, seed: int, row: int, sim: float, predicted: Optional[float],
                       final: float) -> Recommendation:
         cat = self.catalog
-        reasons = [f"Szemantikai hasonlóság a(z) {cat.titles[seed]} filmhez: {sim:.2f} (koszinusz)"]
+        v = self.vocab_for(seed)
+        reasons = [f"Szemantikai hasonlóság a(z) {cat.titles[seed]} {v.item_to}: {sim:.2f} (koszinusz)"]
         shared_genres = [cat.genre_label(g) for g in cat.genres[row] if g in cat.genres[seed]]
         if shared_genres:
             reasons.append("Közös műfajok: " + ", ".join(shared_genres))
         shared_kw = [cat.keyword_names.get(k, "") for k in cat.keywords[row] if k in set(cat.keywords[seed])]
         if shared_kw:
-            reasons.append("Közös TMDB-kulcsszavak: " + ", ".join(shared_kw[:5]))
+            reasons.append(f"Közös {v.keywords}: " + ", ".join(shared_kw[:5]))
         shared_dir = [cat.person_names.get(d, "?") for d in cat.directors[row] if d in cat.directors[seed]]
         if shared_dir:
-            reasons.append("Ugyanaz a rendező: " + ", ".join(shared_dir))
+            reasons.append(v.same_creator + ", ".join(shared_dir))
         verified, estimated = self.tags(row)
         return Recommendation(movie_id=int(cat.ids[row]), title=cat.titles[row],
                               score=round(float(to_display_score(final)), 1), raw_score=final,

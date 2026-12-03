@@ -235,9 +235,81 @@ def fake_tmdb():
     return FakeTMDBClient()
 
 
+BOOK_CLUSTERS = {
+    "fantasy": (["Fantasy", "Magic", "Wizards", "Dragons", "Fiction"], "magic wizard dragon quest kingdom sword"),
+    "mystery": (["Mystery", "Detective and mystery stories", "Murder", "Fiction"], "detective murder clue killer case"),
+    "romance": (["Romance", "Love stories", "Man-woman relationships", "Fiction"], "love heart wedding couple kiss"),
+    "science": (["Science", "Physics", "Astronomy", "Popular works"], "universe physics quantum stars evolution"),
+}
+
+
+def make_books(per_cluster: int = 10) -> dict[int, dict]:
+    """Open Library-szerű keresési találatok és mű-adatlapok (hálózat nélkül)."""
+    books = {}
+    book_id = 5000
+    for c_index, (cluster, (subjects, words)) in enumerate(BOOK_CLUSTERS.items()):
+        for i in range(per_cluster):
+            book_id += 1
+            books[book_id] = {
+                "doc": {
+                    "key": f"/works/OL{book_id}W", "title": f"{cluster.title()} Book {i}",
+                    "author_name": [f"Author {cluster} {i % 3}"], "author_key": [f"OL{900 + c_index * 10 + i % 3}A"],
+                    "first_publish_year": 1950 + i * 6, "cover_i": 100 + book_id, "subject": subjects,
+                    "language": ["eng", "hun"] if i % 2 == 0 else ["eng"],
+                    "ratings_average": 3.2 + (i % 4) * 0.4, "ratings_count": 20 + i * 15,
+                    "readinglog_count": 5000 - i * 300 - c_index * 7, "number_of_pages_median": 180 + i * 40,
+                    "edition_count": 5 + i,
+                    "editions": {"docs": [{"title": f"{cluster.title()} könyv {i}", "language": ["hun"]}]
+                                 if i % 2 == 0 else [{"title": f"{cluster} book", "language": ["eng"]}]},
+                },
+                "work": {"description": {"type": "/type/text",
+                                         "value": f"A {words} story number {i} about {words.split()[i % 5]}."},
+                         "subjects": subjects + [words.split()[0].title()]},
+            }
+    return books
+
+
+class FakeOpenLibrary:
+    def __init__(self, books=None) -> None:
+        self.books = books or make_books()
+        self.search_calls: list[tuple[str, int]] = []
+        self.work_calls: list[int] = []
+
+    def search(self, query, page=1, limit=100, sort=None):
+        self.search_calls.append((query, page))
+        q = query.lower()
+        docs = [b["doc"] for b in self.books.values()]
+        if q.startswith("subject:") or q.startswith("language:"):
+            needle = q.split(":", 1)[1].split(" ")[0].strip('"')
+            if q.startswith("subject:"):
+                docs = [d for d in docs if any(needle in s.lower() for s in d["subject"])]
+            else:
+                docs = [d for d in docs if needle in d["language"]]
+        else:
+            docs = [d for d in docs if q.replace("title:(", "").rstrip(")") in d["title"].lower()
+                    or q in d["author_name"][0].lower()]
+        docs.sort(key=lambda d: -d["readinglog_count"])
+        return {"numFound": len(docs), "docs": docs[(page - 1) * limit: page * limit]}
+
+    def work(self, book_id):
+        self.work_calls.append(book_id)
+        from services.openlibrary import OpenLibraryNotFound
+
+        if book_id not in self.books:
+            raise OpenLibraryNotFound(str(book_id))
+        return self.books[book_id]["work"]
+
+
 @pytest.fixture
-def container(settings, fake_tmdb):
-    c = build_container(settings, encoder=FakeEncoder(), tmdb_client=fake_tmdb, configure_logging=False)
+def fake_openlibrary():
+    return FakeOpenLibrary()
+
+
+@pytest.fixture
+def container(settings, fake_tmdb, fake_openlibrary):
+    c = build_container(settings, encoder=FakeEncoder(), tmdb_client=fake_tmdb, configure_logging=False,
+                        openlibrary_client=fake_openlibrary)
+    c.books.background_details = False
     yield c
     c.db.dispose()
 

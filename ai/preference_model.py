@@ -16,7 +16,7 @@ from typing import Iterable, Optional
 
 import numpy as np
 
-from core.constants import ASPECT_KEYS
+from core.constants import BOOK_ASPECT_KEYS as ASPECT_KEYS  # a filmes szempontok + a könyvesek
 
 
 @dataclass(frozen=True)

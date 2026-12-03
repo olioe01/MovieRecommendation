@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from core.constants import ASPECT_LABELS, POSITIVE_FEEDBACK, ListType
+from core.media import matches
 from database.connection import Database
 from database.repositories import ListRepository, RatingRepository, RecommendationLogRepository
 
@@ -17,18 +18,23 @@ class StatsService:
         self.db = db
         self.recommendations = recommendations
 
-    def _ratings(self, user_id: int):
+    def _ratings(self, user_id: int, media: str | None = None):
+        """``media``: "movie" | "tv" | None (mind) – a filmek és sorozatok statisztikája külön."""
         with self.db.session() as session:
-            return RatingRepository(session).for_user(user_id)
+            return [r for r in RatingRepository(session).for_user(user_id) if matches(r.movie_id, media)]
 
-    def overview(self, user_id: int) -> dict:
-        ratings = self._ratings(user_id)
+    def overview(self, user_id: int, media: str | None = None) -> dict:
+        ratings = self._ratings(user_id, media)
         with self.db.session() as session:
             lists = ListRepository(session)
-            watched = lists.movie_ids(user_id, ListType.WATCHED.value) | {r.movie_id for r in ratings}
-            favorites = lists.movie_ids(user_id, ListType.FAVORITE.value)
-            watchlist = lists.movie_ids(user_id, ListType.WATCHLIST.value)
-            dismissed = lists.movie_ids(user_id, ListType.DISMISSED.value)
+
+            def ids(list_type: ListType) -> set[int]:
+                return {m for m in lists.movie_ids(user_id, list_type.value) if matches(m, media)}
+
+            watched = ids(ListType.WATCHED) | {r.movie_id for r in ratings}
+            favorites = ids(ListType.FAVORITE)
+            watchlist = ids(ListType.WATCHLIST)
+            dismissed = ids(ListType.DISMISSED)
         scores = [r.score for r in ratings]
         return {
             "watched": len(watched), "rated": len(ratings),
@@ -39,19 +45,19 @@ class StatsService:
             "detailed": sum(1 for r in ratings if r.aspects),
         }
 
-    def rating_distribution(self, user_id: int) -> pd.DataFrame:
-        counts = Counter(int(round(r.score)) for r in self._ratings(user_id))
+    def rating_distribution(self, user_id: int, media: str | None = None) -> pd.DataFrame:
+        counts = Counter(int(round(r.score)) for r in self._ratings(user_id, media))
         return pd.DataFrame({"Pontszám": list(range(1, 11)), "Darab": [counts.get(i, 0) for i in range(1, 11)]})
 
     # --- Megfigyelt vs. becsült ---------------------------------------------------
-    def genre_table(self, user_id: int) -> pd.DataFrame:
+    def genre_table(self, user_id: int, media: str | None = None) -> pd.DataFrame:
         acc: dict[str, list[float]] = defaultdict(list)
         ids: dict[str, int] = {}
-        for r in self._ratings(user_id):
+        for r in self._ratings(user_id, media):
             for g in r.movie.genres:
                 acc[g.name].append(r.score)
                 ids[g.name] = g.id
-        profile = self._profile(user_id)
+        profile = self._profile(user_id, media)
         rows = []
         for name, scores in acc.items():
             estimated = profile.genre_affinity.get(ids[name]) if profile else None
@@ -61,15 +67,16 @@ class StatsService:
         return pd.DataFrame(rows).sort_values(["Becsült affinitás", "Értékelt filmek"], ascending=False) \
             if rows else pd.DataFrame(columns=["Műfaj", "Értékelt filmek", "Megfigyelt átlag", "Becsült affinitás"])
 
-    def people_table(self, user_id: int, role: str, min_count: int = 1, limit: int = 15) -> pd.DataFrame:
+    def people_table(self, user_id: int, role: str, min_count: int = 1, limit: int = 15,
+                     media: str | None = None) -> pd.DataFrame:
         acc: dict[int, list[float]] = defaultdict(list)
         names: dict[int, str] = {}
-        for r in self._ratings(user_id):
+        for r in self._ratings(user_id, media):
             people = r.movie.directors if role == "director" else r.movie.cast[:5]
             for p in people:
                 acc[p.id].append(r.score)
                 names[p.id] = p.name
-        profile = self._profile(user_id)
+        profile = self._profile(user_id, media)
         affinity = (profile.director_affinity if role == "director" else profile.cast_affinity) if profile else {}
         rows = [{"Név": names[pid], "Értékelt filmek": len(s), "Megfigyelt átlag": round(float(np.mean(s)), 2),
                  "Becsült affinitás": round(affinity[pid], 2) if pid in affinity else None}
@@ -79,17 +86,17 @@ class StatsService:
             return df
         return df.sort_values(["Értékelt filmek", "Megfigyelt átlag"], ascending=False).head(limit)
 
-    def theme_table(self, user_id: int, limit: int = 20) -> pd.DataFrame:
+    def theme_table(self, user_id: int, limit: int = 20, media: str | None = None) -> pd.DataFrame:
         liked_counts: Counter = Counter()
         all_scores: dict[str, list[float]] = defaultdict(list)
         kw_ids: dict[str, int] = {}
-        for r in self._ratings(user_id):
+        for r in self._ratings(user_id, media):
             for k in r.movie.keywords:
                 all_scores[k.name].append(r.score)
                 kw_ids[k.name] = k.id
                 if r.score >= 7:
                     liked_counts[k.name] += 1
-        profile = self._profile(user_id)
+        profile = self._profile(user_id, media)
         rows = []
         for name, count in liked_counts.most_common(limit * 3):
             if count < 2:
@@ -102,8 +109,8 @@ class StatsService:
                                          "Becsült affinitás"])
         return df.sort_values("Becsült affinitás", ascending=False).head(limit) if not df.empty else df
 
-    def aspect_table(self, user_id: int) -> pd.DataFrame:
-        profile = self._profile(user_id)
+    def aspect_table(self, user_id: int, media: str | None = None) -> pd.DataFrame:
+        profile = self._profile(user_id, media)
         if not profile:
             return pd.DataFrame()
         rows = []
@@ -169,17 +176,19 @@ class StatsService:
             })
         return summaries
 
-    def _profile(self, user_id: int):
+    def _profile(self, user_id: int, media: str | None = None):
         try:
-            return self.recommendations.profile(user_id)
+            return self.recommendations.profile(user_id, media or "all")
         except Exception:  # pragma: no cover - üres katalógus esetén is működjön a statisztika
             return None
 
     # --- Ajánlások eredményessége --------------------------------------------------
-    def recommendation_effectiveness(self, user_id: int) -> dict:
+    def recommendation_effectiveness(self, user_id: int, media: str | None = None) -> dict:
         with self.db.session() as session:
-            logs = RecommendationLogRepository(session).for_user(user_id)
-            ratings = {r.movie_id: r for r in RatingRepository(session).for_user(user_id)}
+            logs = [log for log in RecommendationLogRepository(session).for_user(user_id)
+                    if matches(log.movie_id, media)]
+            ratings = {r.movie_id: r for r in RatingRepository(session).for_user(user_id)
+                       if matches(r.movie_id, media)}
         if not logs:
             return {"shown": 0}
         by_movie: dict[int, list] = defaultdict(list)
@@ -214,8 +223,8 @@ class StatsService:
         }
 
     # --- Időbeli változás ------------------------------------------------------------
-    def timeline(self, user_id: int) -> pd.DataFrame:
-        ratings = self._ratings(user_id)
+    def timeline(self, user_id: int, media: str | None = None) -> pd.DataFrame:
+        ratings = self._ratings(user_id, media)
         if not ratings:
             return pd.DataFrame()
         df = pd.DataFrame({"created_at": [r.created_at for r in ratings], "score": [r.score for r in ratings]})
@@ -225,11 +234,11 @@ class StatsService:
         df["Kumulált átlag"] = df["score"].expanding().mean()
         return df
 
-    def profile_drift(self, user_id: int, points: int = 25) -> pd.DataFrame:
+    def profile_drift(self, user_id: int, points: int = 25, media: str | None = None) -> pd.DataFrame:
         """A pozitív ízlésvektor alakulása: a k. értékelésig épített profil
         koszinusz-hasonlósága a jelenlegi profilhoz, és a top műfajok affinitása."""
         engine = self.recommendations.engine()
-        signals = self.recommendations.signals(user_id)
+        signals = self.recommendations.signals(user_id, media or "all")
         ratings = sorted(signals.ratings, key=lambda r: (r.created_at is None, r.created_at))
         if len(ratings) < 3:
             return pd.DataFrame()

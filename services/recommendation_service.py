@@ -53,7 +53,7 @@ class RecommendationService:
         self._engine: Optional[Engine] = None
         self._engine_signature: Optional[tuple] = None
         self._profiles: dict[tuple[int, str], tuple[tuple, TasteProfile]] = {}
-        self._models: dict[int, tuple[int, Optional[RatingModel], str]] = {}
+        self._models: dict[tuple[int, str], tuple[int, Optional[RatingModel], str]] = {}
         self._lock = threading.RLock()
 
     # --- Motor (katalógus + előszámított facetek) ------------------------------
@@ -142,14 +142,19 @@ class RecommendationService:
             for key in [k for k in self._profiles if k[0] == user_id]:
                 self._profiles.pop(key, None)
 
-    # --- Regressziós modell -------------------------------------------------------
-    def active_model(self, user_id: int) -> tuple[Optional[RatingModel], str]:
+    # --- Regressziós modell (felhasználónként és típusonként külön) ----------------------
+    @staticmethod
+    def _model_media(media: str) -> str:
+        return media if media in ("movie", "tv") else "movie"
+
+    def active_model(self, user_id: int, media: str = "movie") -> tuple[Optional[RatingModel], str]:
+        media = self._model_media(media)
         with self.db.session() as session:
-            record = TrainedModelRepository(session).active(user_id)
+            record = TrainedModelRepository(session).active(user_id, media)
             if record is None:
                 return None, "baseline"
             with self._lock:
-                cached = self._models.get(user_id)
+                cached = self._models.get((user_id, media))
                 if cached and cached[0] == record.id:
                     return cached[1], cached[2]
             blob = record.model_blob  # késleltetett oszlop: a sessionön belül töltjük be
@@ -157,49 +162,52 @@ class RecommendationService:
         model = RatingModel.from_bytes(blob) if blob else RatingModel.load(record.path)
         model_type = record.model_type if model else "baseline"
         with self._lock:
-            self._models[user_id] = (record.id, model, model_type)
+            self._models[(user_id, media)] = (record.id, model, model_type)
         return model, model_type
 
-    def evaluate_user(self, user_id: int) -> EvaluationReport:
+    def evaluate_user(self, user_id: int, media: str = "movie") -> EvaluationReport:
         engine = self.engine()
-        return evaluate(self.signals(user_id), engine.builder, engine.scorer, engine.catalog,
-                        seed=self.settings.random_seed, min_ratings=self.settings.min_ratings_for_ml,
+        return evaluate(self.signals(user_id, self._model_media(media)), engine.builder, engine.scorer,
+                        engine.catalog, seed=self.settings.random_seed, min_ratings=self.settings.min_ratings_for_ml,
                         improvement_threshold=self.settings.ml_improvement_threshold)
 
-    def train_user_model(self, user_id: int) -> EvaluationReport:
-        """Kiértékel, és csak mérhető javulás esetén aktiválja a fejlettebb modellt."""
-        report = self.evaluate_user(user_id)
+    def train_user_model(self, user_id: int, media: str = "movie") -> EvaluationReport:
+        """Kiértékel, és csak mérhető javulás esetén aktiválja a fejlettebb modellt (csak az adott
+        típus – film vagy sorozat – értékeléseiből)."""
+        media = self._model_media(media)
+        report = self.evaluate_user(user_id, media)
         if not report.metrics:
             return report
         engine = self.engine()
         with self.db.session() as session:
             repo = TrainedModelRepository(session)
             if report.accepted:
-                model = train_final(self.signals(user_id), engine.builder, engine.scorer, engine.catalog,
+                model = train_final(self.signals(user_id, media), engine.builder, engine.scorer, engine.catalog,
                                     report.best_model, self.settings.random_seed)
-                path = self.settings.models_dir / f"user_{user_id}_{utcnow():%Y%m%d_%H%M%S}.joblib"
+                path = self.settings.models_dir / f"user_{user_id}_{media}_{utcnow():%Y%m%d_%H%M%S}.joblib"
                 model.save(path)
-                repo.deactivate_all(user_id)
-                repo.add(TrainedModel(user_id=user_id, model_type=report.best_model, path=str(path),
+                repo.deactivate_all(user_id, media)
+                repo.add(TrainedModel(user_id=user_id, media=media, model_type=report.best_model, path=str(path),
                                       model_blob=model.to_bytes(), n_ratings=report.n_ratings,
                                       metrics=report.to_dict(), is_active=True))
             else:
-                repo.deactivate_all(user_id)
-                repo.add(TrainedModel(user_id=user_id, model_type="baseline", path="",
+                repo.deactivate_all(user_id, media)
+                repo.add(TrainedModel(user_id=user_id, media=media, model_type="baseline", path="",
                                       n_ratings=report.n_ratings, metrics=report.to_dict(), is_active=False))
         with self._lock:
-            self._models.pop(user_id, None)
+            self._models.pop((user_id, media), None)
         return report
 
-    def model_history(self, user_id: int) -> list[TrainedModel]:
+    def model_history(self, user_id: int, media: str = "movie") -> list[TrainedModel]:
         with self.db.session() as session:
-            return TrainedModelRepository(session).history(user_id)
+            return TrainedModelRepository(session).history(user_id, self._model_media(media))
 
-    def deactivate_model(self, user_id: int) -> None:
+    def deactivate_model(self, user_id: int, media: str = "movie") -> None:
+        media = self._model_media(media)
         with self.db.session() as session:
-            TrainedModelRepository(session).deactivate_all(user_id)
+            TrainedModelRepository(session).deactivate_all(user_id, media)
         with self._lock:
-            self._models.pop(user_id, None)
+            self._models.pop((user_id, media), None)
 
     # --- Ajánlások -----------------------------------------------------------------
     def _shown_counts(self, user_id: int) -> dict[int, int]:
@@ -211,7 +219,7 @@ class RecommendationService:
         request = request or RecommendationRequest()
         engine = self.engine()
         profile = self.profile(user_id, request.profile_source)
-        model, model_type = self.active_model(user_id)
+        model, model_type = self.active_model(user_id, request.media_type)
         recs = engine.recommender.recommend(profile, request, shown_counts=self._shown_counts(user_id),
                                             rating_model=model)
         if log and recs:
@@ -222,7 +230,9 @@ class RecommendationService:
 
     def similar_movies(self, movie_id: int, user_id: Optional[int] = None, limit: int = 12) -> list[Recommendation]:
         engine = self.engine()
-        profile = self.profile(user_id) if user_id else None
+        from core.media import media_of_id
+
+        profile = self.profile(user_id, media_of_id(movie_id)) if user_id else None
         return engine.recommender.similar_to(movie_id, profile, limit=limit)
 
     def interpret_query(self, text: str):
@@ -237,7 +247,7 @@ class RecommendationService:
             users = {u.id: u.name for u in UserRepository(session).all()}
         members = []
         for uid, weight in zip(user_ids, weights):
-            model, _ = self.active_model(uid)
+            model, _ = self.active_model(uid, request.media_type)
             members.append(GroupMember(self.profile(uid, request.profile_source), users.get(uid, f"#{uid}"), weight, model))
         results = engine.group.recommend(members, request, strictness=strictness,
                                          exclude_seen_by_any=exclude_seen_by_any)
@@ -252,11 +262,14 @@ class RecommendationService:
                                "reasons": r.reasons} for i, r in enumerate(results)], "group")
         return results
 
-    def home_sections(self, user_id: int, per_row: int = 12) -> list[tuple[str, list[Recommendation]]]:
-        """A főoldal kategóriái: mind valódi rangsorolásból származnak."""
+    def home_sections(self, user_id: int, per_row: int = 12,
+                      media: str = "movie") -> list[tuple[str, list[Recommendation]]]:
+        """Egy rész (filmek vagy sorozatok) főoldalának kategóriái: mind valódi rangsorolásból
+        származnak, és csak az adott típus értékeléseiből tanulnak."""
         engine = self.engine()
-        profile = self.profile(user_id)
+        profile = self.profile(user_id, media)
         cat = engine.catalog
+        tv = media == "tv"
         sections: list[tuple[str, list[Recommendation]]] = []
         used: set[int] = set()
 
@@ -267,11 +280,12 @@ class RecommendationService:
                 used.update(r.movie_id for r in recs)
 
         # Egyszer töltjük be a modellt és a visszajelzéseket (távoli adatbázisnál sok körutat spórol).
-        model, model_type = self.active_model(user_id)
+        model, model_type = self.active_model(user_id, media)
         shown = self._shown_counts(user_id)
         recommender = engine.recommender
 
         def rank(request: RecommendationRequest) -> list[Recommendation]:
+            request.media_type, request.profile_source = media, media
             return recommender.recommend(profile, request, shown_counts=shown, rating_model=model)
 
         main = rank(RecommendationRequest(limit=per_row, context="home"))
@@ -279,9 +293,7 @@ class RecommendationService:
             with self.db.session() as session:
                 RecommendationLogRepository(session).log(
                     user_id, [r.to_log(i + 1) for i, r in enumerate(main)], "home", model_type)
-        add("Neked ajánlott", main)
-        series = rank(RecommendationRequest(limit=per_row, context="home", media_type="tv"))
-        add("Sorozatok neked", series)
+        add("Sorozatok neked" if tv else "Neked ajánlott", main)
         for movie_id in profile.liked_ids[:2]:
             if cat.row(movie_id) is None:
                 continue
@@ -293,7 +305,8 @@ class RecommendationService:
             add(f"Kedvenc műfajodból: {cat.genre_label(genre_id)}",
                 rank(RecommendationRequest(limit=per_row * 2, genre_ids=(genre_id,), context="home")))
         # Kedvenc színész és rendező: legalább 2 értékelt filmje alapján, átlag feletti affinitással.
-        for label, affinity, stats in (("Kedvenc rendeződtől", profile.director_affinity, profile.director_stats),
+        for label, affinity, stats in (("Kedvenc alkotódtól" if tv else "Kedvenc rendeződtől",
+                                        profile.director_affinity, profile.director_stats),
                                        ("Kedvenc színészedtől", profile.cast_affinity, profile.cast_stats)):
             favorites = sorted(((p, a) for p, a in affinity.items() if a > 0.3 and stats.get(p, (0,))[0] >= 2),
                                key=lambda x: -x[1])
@@ -304,7 +317,8 @@ class RecommendationService:
                 add(f"{label}: {cat.person_names.get(person_id, '?')}", recs, min_items=2)
                 if len(sections) > before:
                     break
-        add("Rejtett kincsek – kevésbé ismert, jól értékelt filmek",
+        noun = "sorozatok" if tv else "filmek"
+        add(f"Rejtett kincsek – kevésbé ismert, jól értékelt {noun}",
             [r for r in rank(RecommendationRequest(limit=per_row * 4, min_vote_average=7.0, context="home"))
              if cat.row(r.movie_id) is not None and cat.popularity_z[cat.index[r.movie_id]] < 0][:per_row])
         add("Felfedezés – a megszokottól eltérő ajánlások",

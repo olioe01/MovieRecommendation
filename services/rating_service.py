@@ -8,6 +8,7 @@ from typing import Callable, Optional
 import pandas as pd
 
 from core.constants import ASPECT_KEYS, MAX_SCORE, MIN_SCORE, Feedback, ListType
+from core.media import matches
 from database.connection import Database
 from database.models import Rating
 from database.repositories import ListRepository, MovieRepository, RatingRepository, RecommendationLogRepository
@@ -73,9 +74,10 @@ class RatingService:
         with self.db.session() as session:
             return RatingRepository(session).get(user_id, movie_id)
 
-    def user_ratings(self, user_id: int) -> list[Rating]:
+    def user_ratings(self, user_id: int, media: Optional[str] = None) -> list[Rating]:
+        """``media``: "movie" | "tv" | None (mind)."""
         with self.db.session() as session:
-            return RatingRepository(session).for_user(user_id)
+            return [r for r in RatingRepository(session).for_user(user_id) if matches(r.movie_id, media)]
 
     def ratings_dataframe(self, user_id: int) -> pd.DataFrame:
         rows = []

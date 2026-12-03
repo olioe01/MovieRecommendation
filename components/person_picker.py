@@ -10,11 +10,11 @@ from components.state import get_container
 PERSON_QUERY_KEY = "person_q"
 
 
-def open_person_search(name: str) -> None:
-    """A Filmkeresőt nyitja meg az adott színész/rendező filmjeivel (bárhonnan hívható)."""
+def open_person_search(name: str, media: str = "movie") -> None:
+    """A film- vagy sorozatkeresőt nyitja meg az adott színész/rendező munkáival (bárhonnan hívható)."""
     st.session_state["_pending_person_q"] = name   # a mező következő kirajzolásakor kerül bele
     st.session_state.pop("similar_to", None)
-    st.session_state["navigate_to"] = "search"
+    st.session_state["navigate_to"] = "tv_search" if media == "tv" else "movie_search"
 
 
 def person_picker(label: str = "Színész vagy rendező", key: str = PERSON_QUERY_KEY) -> Optional[tuple[int, str]]:
