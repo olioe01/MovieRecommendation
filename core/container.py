@@ -89,6 +89,13 @@ def build_container(settings: Optional[Settings] = None, encoder: Optional[Encod
     books = BookService(db, openlibrary_client or OpenLibraryClient(), encoder, settings.embedding_model_name,
                         on_change=changed, batch_size=settings.embedding_batch_size)
     book_recs = BookRecommendationService(db, books, embeddings, settings)
+    if openlibrary_client is None:
+        try:  # félbemaradt leírásletöltés folytatása (pl. a program bezárása után)
+            book_counts = books.counts()
+            if book_counts["total"] > book_counts["detailed"]:
+                books.fetch_details_in_background()
+        except Exception:  # noqa: BLE001
+            logger.warning("A könyvek állapota nem olvasható.", exc_info=True)
 
     ratings = RatingService(db, on_change=changed)
     users = UserService(db, on_change=changed)
